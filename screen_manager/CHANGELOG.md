@@ -1,3 +1,9 @@
+## 0.2.205 (firmware 0.2.191)
+
+The SDS fork: the starting screen on the light page.
+
+- **10-inch panel.** The SDS logo of the starting screen on the light page's grey instead of a black box (images/sds-logo-light.png).
+
 ## 0.2.204 (firmware 0.2.190)
 
 The SDS fork: the home key gives way to a card's back key.

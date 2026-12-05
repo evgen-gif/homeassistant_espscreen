@@ -26,7 +26,7 @@ substitutions:
   DEVICE_NAME: "panel10-new"
   DEVICE_FRIENDLY_NAME: "My 10-inch panel"
   WEATHER_ICON_DIR: "${IMAGE_DIR}/weather"       # the coloured weather icons (see image: below)
-  BOOT_LOGO: "${IMAGE_DIR}/sds-logo.png"           # the logo of the starting screen; images/no-logo.png for none
+  BOOT_LOGO: "${IMAGE_DIR}/sds-logo-light.png"     # the logo of the starting screen, on the light page; images/no-logo.png for none
   BOOT_LOGO_SIZE: "500x302"                       # how big it is drawn (the PNG is resized to this)
 
   DISPLAY_W: "1280"
