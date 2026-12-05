@@ -1,3 +1,9 @@
+## 0.2.201 (firmware 0.2.187)
+
+The SDS fork: weather pictures at any size.
+
+- **10-inch panel.** The weather pictures are 32-bit: LVGL here cannot scale RGB565 with an alpha channel ("Color format 0x14 is not enabled"), so every picture drawn at another size than its 48 px came out in shreds or not at all.
+
 ## 0.2.200 (firmware 0.2.186)
 
 The SDS fork: the power row as a station.

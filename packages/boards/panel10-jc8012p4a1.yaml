@@ -446,50 +446,50 @@ font:
   - id: !extend sublabel_big
     glyphsets: [GF_Cyrillic_Core]
 
-# Pictures (SDS fork): coloured weather icons for the forecast and clock cards (WEATHER_ICON_DIR: ten PNGs named after
+# Pictures (SDS fork; 32-bit since 0.2.201: LVGL here cannot scale RGB565 with alpha, a scaled icon came out in shreds): coloured weather icons for the forecast and clock cards (WEATHER_ICON_DIR: ten PNGs named after
 # Home Assistant's conditions, 48 px, any set with these names does) and a logo above the words of the starting screen
 # (BOOT_LOGO and BOOT_LOGO_SIZE; images/no-logo.png for none). A screen's own YAML overrides these substitutions to
 # brand the panel; runtime_tiles takes the pictures from BOOT_ENABLED_HOOK, a condition without one keeps its MDI glyph.
 image:
   - file: "${WEATHER_ICON_DIR}/sunny.png"
     id: wx_sunny
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/partlycloudy.png"
     id: wx_partlycloudy
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/cloudy.png"
     id: wx_cloudy
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/rainy.png"
     id: wx_rainy
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/pouring.png"
     id: wx_pouring
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/snowy.png"
     id: wx_snowy
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/fog.png"
     id: wx_fog
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/clear-night.png"
     id: wx_clear_night
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/lightning.png"
     id: wx_lightning
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${WEATHER_ICON_DIR}/windy.png"
     id: wx_windy
-    type: RGB565
+    type: RGB
     transparency: alpha_channel
   - file: "${BOOT_LOGO}"
     id: boot_logo_image
