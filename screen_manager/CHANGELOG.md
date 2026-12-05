@@ -1,3 +1,9 @@
+## 0.2.206 (firmware 0.2.192)
+
+The SDS fork: a finer power page.
+
+- **Power page.** The inverter in the middle, the grid above and the battery below at the left, the house at the right, each figure large under its tile (the grid's state above it, the battery's charge in its colour); arrow heads where the power goes, dots with a halo, and a big faint house with a door and two windows behind.
+
 ## 0.2.205 (firmware 0.2.191)
 
 The SDS fork: the starting screen on the light page.
