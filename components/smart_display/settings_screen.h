@@ -118,7 +118,7 @@ inline SetResult set(const std::string &key, int32_t value) {
   int32_t reported = 0;
   auto flag = [](int32_t v) -> int32_t { return v ? 1 : 0; };
   if (key == "standby_enabled") reported = s.standby_enabled = flag(value);
-  else if (key == "standby_seconds") reported = s.standby_seconds = std::clamp<int32_t>(value, 60, 86400);
+  else if (key == "standby_seconds") reported = s.standby_seconds = std::clamp<int32_t>(value, 30, 86400);
   else if (key == "brightness") {
     reported = s.brightness = std::clamp<int32_t>(value, 5, 100);
     s.standby_brightness = std::min(s.standby_brightness, s.brightness);
@@ -246,7 +246,7 @@ inline constexpr Row light_rows[] = {
   toggle(screen_text::txt::settings_auto_standby, []() -> int32_t { return screen_settings::current.standby_enabled; },
          [](int32_t value) { set("standby_enabled", value); }),
   duration(screen_text::txt::settings_standby_after, []() -> int32_t { return screen_settings::current.standby_seconds; },
-           [](int32_t value) { set("standby_seconds", value); }, 60, 86400,
+           [](int32_t value) { set("standby_seconds", value); }, 30, 86400,
            [] { return screen_settings::current.standby_enabled != 0; }),
   number(screen_text::txt::settings_standby_brightness, []() -> int32_t { return screen_settings::current.standby_brightness; },
          [](int32_t value) { set("standby_brightness", value); }, 0, 100, 5, "%",

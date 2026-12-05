@@ -14,7 +14,7 @@
 # fonts/materialdesignicons-webfont.ttf (Apache 2.0, github.com/Templarian/MaterialDesign-Webfont).
 ############################################################
 substitutions:
-  SCREEN_FIRMWARE_VERSION: "0.2.178"
+  SCREEN_FIRMWARE_VERSION: "0.2.179"
   DASHBOARD_INBOX_INTERNAL: "false"
   CALIBRATION_ON_BOOT: "false"                     # a bench build: start on the touch test page
   ROOM_NAME: ""                                    # top left until ESP Screens sends the screen name
@@ -4412,9 +4412,10 @@ number:
     id: setting_standby_seconds
     name: "Standby after"
     entity_category: config
-    min_value: 60
+    # SDS fork: from half a minute (was one).
+    min_value: 30
     max_value: 86400
-    step: 60
+    step: 30
     unit_of_measurement: "s"
     update_interval: never
     lambda: return screen_settings::current.standby_seconds;

@@ -261,6 +261,11 @@ inline std::array<Widgets, (SLOTS_PER_PAGE > 10 ? SLOTS_PER_PAGE : 10)> widgets;
 // Read once, before place_page moves the cards.
 struct GridColumns { int x0=0, gap=0, row=0, column=0; bool ready=false; };
 inline GridColumns grid_geometry;
+// A two-key switch (SDS fork): a single card of a light, switch, input boolean or fan whose add-on sent a pair.
+inline bool is_split(const Widgets &w,const Tile &t){
+  auto d=t.domain();
+  return !w.wide && !w.full && !t.extra().pair_entity.empty() && (d=="light"||d=="switch"||d=="input_boolean"||d=="fan");
+}
 inline const GridColumns &grid_columns() {
   auto &g=grid_geometry;
   if(g.ready || !widgets[0].tile)return g;
@@ -679,6 +684,11 @@ inline std::string receive(const std::string &payload) {
     if(e.is<JsonObject>()){
       next.flow_grid=number(e["g"]);next.flow_bat=number(e["b"]);next.flow_pv=number(e["p"]);next.flow_soc=number(e["s"]);
       next.flow_minutes=e["m"].is<int>()?std::max(-1,e["m"].as<int>()):-1;
+    }
+    // A two-key switch (SDS fork): {"pr":{"e":entity,"s":state,"n":name}}.
+    auto pr=extra["pr"];
+    if(pr.is<JsonObject>() && valid_entity(string(pr["e"],120))){
+      next.pair_entity=string(pr["e"],120);next.pair_state=string(pr["s"],32);next.pair_name=string(pr["n"],80);
     }
     tile.current = number(a["current_temperature"]);
     tile.target = number(a["temperature"]);
@@ -2322,6 +2332,15 @@ inline void event(lv_event_t *event) {
   auto d = tile.domain();
   // Scenes/scripts often have timestamps or 'off'; unavailable devices never act.
   if (!tile.available() || tile.waiting(esphome::millis()) || tile.tap=="none") return;
+  // A two-key switch (SDS fork): a short tap on the right half switches the pair, the left half the tile itself.
+  if (code == LV_EVENT_SHORT_CLICKED && is_split(w, tile)) {
+    lv_point_t at; lv_area_t area; lv_obj_get_coords(w.tile, &area);
+    if (finger_at(at) && at.x > (area.x1 + area.x2) / 2) {
+      const auto &pair = tile.extra().pair_entity;
+      action(pair.substr(0, pair.find('.')) + ".toggle", pair, "", "", false);
+      return;
+    }
+  }
   // A camera or an image entity opens full screen on a board that draws images (firmware 0.2.57+).
   if(d=="camera" || d=="image"){if(camera_supported())camera_open(tile.entity,tile.name);return;}
   // tile_controls::tap_route decides; tests/test_tile_controls.cpp keeps every older tap choice routed as before.
@@ -3458,6 +3477,29 @@ inline void render_full(Widgets &w,const Tile &t,bool custom,bool clock,bool sun
 }
 // One card: name, status, icon, layout and palette. Everything reads the model; nothing is created
 // unless the card's custom parts or controls change kind.
+// A two-key switch (SDS fork): the card split in two keys like a double wall switch, the tile's own entity left and its
+// pair right; a key that is on is filled with the accent. Parts: 0-1 the keys, 2-3 the names, 4-5 the states.
+inline void render_split(Widgets &w,const Tile &t,bool large,int width,int height) {
+  begin_extra(w,"split",width,height);
+  const auto &e=t.extra();
+  const int gap=large?8:4,half=(width-gap)/2,radius=large?14:8,pad=large?14:6;
+  const lv_font_t *name_font=w.title_font,*state_font=w.value_font;
+  const int name_h=lv_font_get_line_height(name_font),state_h=lv_font_get_line_height(state_font);
+  const std::string left_name=t.name.empty()?t.entity:t.name,right_name=e.pair_name.empty()?e.pair_entity:e.pair_name;
+  const bool on[2]={t.state=="on",e.pair_state=="on"};
+  const bool dead[2]={!t.available(),e.pair_state.empty()||e.pair_state=="unavailable"||e.pair_state=="unknown"};
+  const std::string *names[2]={&left_name,&right_name};
+  for(int k=0;k<2;++k){
+    int x=k?half+gap:0;
+    part_box(w,k,x,0,half,height,radius,on[k]?theme::hex(theme::ACCENT):theme::hex(theme::TRACK),LV_OPA_COVER,0,0);
+    uint32_t ink=on[k]?theme::hex(theme::ON_ACCENT):theme::hex(theme::INK);
+    int y=height-pad-name_h-state_h;
+    auto *n=text_part(w,2+k,name_font,x+pad,y,half-2*pad,LV_TEXT_ALIGN_LEFT,*names[k]);set_text_colour(n,ink);
+    std::string word=dead[k]?tr(txt::ha_unavailable):on[k]?tr(txt::ha_on):tr(txt::ha_off);
+    auto *s=text_part(w,4+k,state_font,x+pad,y+name_h,half-2*pad,LV_TEXT_ALIGN_LEFT,word);
+    set_text_colour(s,on[k]?theme::hex(theme::ON_ACCENT):theme::hex(theme::MUTED));
+  }
+}
 inline void render_slot(size_t slot) {
   swipe_profile::SlotTimer slot_timer(slot);
   swipe_profile::Lap lap;
@@ -3521,7 +3563,8 @@ inline void render_slot(size_t slot) {
   // The energy cards (SDS fork): a gauge and a battery on any card, the power flow on a wide one or a page. Without
   // Home Assistant they fall back to the plain card, which says so.
   bool energy_card=d=="sensor" && (t.display=="gauge" || t.display=="battery" || (t.display=="energy" && w.wide)) && fresh() && t.available();
-  bool custom=clock||forecast||sunpath||energy_card;
+  bool split=is_split(w,t) && fresh();
+  bool custom=clock||forecast||sunpath||energy_card||split;
   if(!large_tile)pad_vertical(w.tile,watch||custom||graph?2:4);
   set_font(w.value,watch && watch_value_font ? watch_value_font : w.value_font);
   // Both text boxes are one line high; the sizes come from the styles, not from a layout pass.
@@ -3541,7 +3584,8 @@ inline void render_slot(size_t slot) {
   }else if(custom){
     lv_obj_add_flag(w.slider,LV_OBJ_FLAG_HIDDEN);hide_panel(w);
     lap(swipe_profile::GEOMETRY);
-    if(clock)render_clock(w,t,large_tile,content_w,content_h);
+    if(split)render_split(w,t,large_tile,content_w,content_h);
+    else if(clock)render_clock(w,t,large_tile,content_w,content_h);
     else if(sunpath)render_sunpath(w,t,large_tile,content_w,content_h);
     else if(t.display=="gauge")render_gauge(w,t,large_tile,content_w,content_h);
     else if(t.display=="battery")render_battery(w,t,large_tile,content_w,content_h);

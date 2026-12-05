@@ -1,3 +1,10 @@
+## 0.2.193 (firmware 0.2.179)
+
+The SDS fork: a two-key switch, and standby from half a minute.
+
+- **A two-key switch.** A single card of a light, switch, input boolean or fan can carry a second one of them, `pair`: the card splits in two keys like a double wall switch, the tile's own entity left and the pair right, each lit in the accent while it is on and switched by a tap on its half. `esp_screens_add_tile` takes `pair` and `pair_name`; a long press still opens the left one's card. Needs firmware 0.2.179.
+- **Standby after 30 seconds.** The Standby after setting goes down to half a minute in steps of 30 seconds (was one minute in steps of 60), on the screen, in Home Assistant and in the editor.
+
 ## 0.2.192 (firmware 0.2.178)
 
 The SDS fork: twelve tiles a page on the 10-inch panel, and the screens build with ESPHome 2026.11.
