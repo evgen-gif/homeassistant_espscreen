@@ -1,5 +1,5 @@
 name: ESP Screen Manager
-version: "0.2.200"
+version: "0.2.201"
 slug: esp_screen_manager
 description: Choose tiles for your CYD and Guition touchscreen, without reflashing.
 url: https://github.com/evgen-gif/homeassistant_espscreen
