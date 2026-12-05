@@ -152,6 +152,9 @@ struct Extra {
   std::vector<std::pair<std::string, std::string>> action_data, action_templates;
   // Home Assistant's word for the state where the screen has none of its own (app 0.2.67+): "Open", "Playing", "Rinsing".
   std::string state_word;
+  // A two-key switch (SDS fork, 2026-12-05): the second half of the card switches another light or switch, as the two
+  // keys of a double wall switch; its entity, its state and the name its half shows.
+  std::string pair_entity, pair_state, pair_name;
   Choice *choice(char kind) { for (auto &c : choices) if (c.kind == kind) return &c; return nullptr; }
   bool empty() const {
     return hvac_modes.empty() && fan_modes.empty() && swing_modes.empty() && fan_mode.empty() && swing_mode.empty() &&
@@ -161,7 +164,8 @@ struct Extra {
            media_picture.empty() && !media_duration && !media_position && !media_position_at && fan_speeds.empty() && fan_speed.empty() &&
            choices.empty() && room.empty() && !charging && std::isnan(tilt) && action.empty() && action_data.empty() &&
            action_templates.empty() && state_word.empty() && effect.empty() && option_rows.empty() && number_rows.empty() &&
-           std::isnan(flow_grid) && std::isnan(flow_bat) && std::isnan(flow_pv) && std::isnan(flow_soc) && flow_minutes < 0;
+           std::isnan(flow_grid) && std::isnan(flow_bat) && std::isnan(flow_pv) && std::isnan(flow_soc) && flow_minutes < 0 &&
+           pair_entity.empty();
   }
 };
 // The numbers of a clock text ("0:05:00", "07:45"), at most `max` of them, each after optional white space, up to the

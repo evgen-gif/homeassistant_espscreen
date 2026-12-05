@@ -53,7 +53,7 @@ BIG_BOARDS = frozenset({'guition', 'panel7', 'panel10'})
 # Boards whose orientation is fixed in the profile (a portrait matrix turned by LVGL): no Rotation setting.
 FIXED_ROTATION_BOARDS = frozenset({'panel10'})
 # Firmware shipped with this app release; screens below it get an update offer.
-FIRMWARE_VERSION = '0.2.178'
+FIRMWARE_VERSION = '0.2.179'
 # SDS fork: the page grid of the board (GRIDS), twelve tiles a page on the 10-inch panel.
 GRID_MIN_FIRMWARE = (0, 2, 178)
 # The Auto standby switch a screen offers Home Assistant automations.
@@ -332,7 +332,7 @@ def device_prefixes(registry, device_id):
 # Additive schema 1 extension. An absent object retains old firmware/YAML defaults.
 SETTING_RULES = {
     'standby_enabled': (True, None, None),
-    'standby_seconds': (600, 60, 86400),
+    'standby_seconds': (600, 30, 86400),
     'brightness': (100, 5, 100),
     'standby_brightness': (20, 0, 100),
     'night_enabled': (True, None, None),
@@ -532,6 +532,8 @@ def repeated_page_tiles(tiles):
 
 def min_firmware(layout):
     """Oldest firmware that still accepts this layout; None when any version works."""
+    if any(t.get('options', {}).get('pair') for t in layout['tiles']):
+        return PAIR_MIN_FIRMWARE
     if repeated_page_tiles(layout['tiles']):
         return PAGE_TILE_REPEAT_MIN_FIRMWARE
     if len(layout['tiles']) > LEGACY_MAX_TILES or any(is_full(t) or page_target(t['entity']) for t in layout['tiles']):
@@ -563,7 +565,12 @@ TILE_RESULT_EVENT = 'esp_screens_tile_result'
 # pastel background.
 TILE_EVENT_OPTIONS = {'size': 'size', 'controls': 'controls', 'display': 'display', 'icon': 'icon',
                       'color': 'background', 'background': 'background', 'tap': 'tap', 'inline': 'inline',
-                      'history_hours': 'history_hours', 'min': 'min', 'max': 'max', 'warn': 'warn', 'alarm': 'alarm'}
+                      'history_hours': 'history_hours', 'min': 'min', 'max': 'max', 'warn': 'warn', 'alarm': 'alarm',
+                      'pair': 'pair', 'pair_name': 'pair_name'}
+# A two-key switch (SDS fork, firmware 0.2.179+): a single card of one of these domains can carry a second entity of one
+# of them (`pair`), switched by the right half of the card, as the two keys of a double wall switch.
+PAIR_DOMAINS = ('light', 'switch', 'input_boolean', 'fan')
+PAIR_MIN_FIRMWARE = (0, 2, 179)
 TILE_SIZES = {'full': 'full', 'fullscreen': 'full', 'full screen': 'full', 'full-screen': 'full', 'page': 'full', 'whole page': 'full',
               'wide': 'wide', 'double': 'wide', 'large': 'wide', 'big': 'wide',
               'single': 'single', 'small': 'single', 'normal': 'single'}
@@ -1023,9 +1030,17 @@ def _validate_layout(data, stored=False):
                 continue
         if 'options' in tile:
             options = tile['options']
-            if not isinstance(options, dict) or set(options) - {'tap', 'display', 'inline', 'history_hours', 'background', 'size', 'icon', 'controls', 'action', 'energy', *ENERGY_NUMBERS}:
+            if not isinstance(options, dict) or set(options) - {'tap', 'display', 'inline', 'history_hours', 'background', 'size', 'icon', 'controls', 'action', 'energy', 'pair', 'pair_name', *ENERGY_NUMBERS}:
                 raise ValueError(t('addon.errors.layout.unknown_settings'))
             options = validate_energy_options(options)
+            # A two-key switch (SDS fork): the pair is another light or switch, on a single card of one.
+            if 'pair' in options or 'pair_name' in options:
+                pair = options.get('pair')
+                if (not entity_id(pair) or pair.split('.')[0] not in PAIR_DOMAINS or tile['entity'].split('.')[0] not in PAIR_DOMAINS
+                        or pair == tile['entity'] or options.get('size', 'single') != 'single'):
+                    raise ValueError(t('addon.errors.layout.invalid_setting', setting='pair'))
+                if not isinstance(options.get('pair_name', ''), str) or len(options.get('pair_name', '').encode()) > 80:
+                    raise ValueError(t('addon.errors.layout.invalid_setting', setting='pair_name'))
             # A navigation tile (screen.page_<n>, firmware 0.2.62+) has a name, an icon, a colour and a width; never the page.
             if page_target(tile['entity']):
                 if options.get('size') == 'full':
@@ -1371,7 +1386,17 @@ def energy_extras(tile, states):
             e['m'] = int(round(hours * 60))
     return {'e': e} if e else {}
 
-def extras(tile, states, forecast=None, tz=None, hourly=None, now=None, device=None, entries=None, words=None, icon_of=None, device_name=None):
+def extras(tile, states, *args, **kwargs):
+    """_extras plus a two-key switch's pair (SDS fork): {"pr": {"e": entity, "s": state, "n": name}}."""
+    result = _extras(tile, states, *args, **kwargs)
+    pair = tile.get('options', {}).get('pair')
+    if pair:
+        state = states.get(pair, {})
+        name = tile['options'].get('pair_name') or state.get('attributes', {}).get('friendly_name') or pair
+        result = {**(result or {}), 'pr': {'e': pair, 's': short(str(state.get('state') or 'unavailable'), 32), 'n': short(name, 80)}}
+    return result
+
+def _extras(tile, states, forecast=None, tz=None, hourly=None, now=None, device=None, entries=None, words=None, icon_of=None, device_name=None):
     """Small, pre-computed values the firmware cannot derive itself (time zones, forecasts, a vacuum's device, the rows of
     a light's effects page)."""
     domain = tile['entity'].split('.')[0]

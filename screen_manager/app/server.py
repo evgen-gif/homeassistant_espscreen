@@ -1104,6 +1104,13 @@ class Manager:
         """Entities a card reads besides its own: a vacuum's cleaning mode and water selects and its battery sensor, a
         cover's battery sensor."""
         from core import cover_related, energy_related, vacuum_related
+        pair = tile.get('options', {}).get('pair')
+        if pair:
+            return (pair,) + tuple(e for e in self._related_entities(tile) if e != pair)
+        return self._related_entities(tile)
+
+    def _related_entities(self, tile):
+        from core import cover_related, energy_related, vacuum_related
         if tile['entity'].startswith('sensor.'):
             return energy_related(tile)
         if tile['entity'].startswith('vacuum.'):
