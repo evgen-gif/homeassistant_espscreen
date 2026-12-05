@@ -24,12 +24,24 @@
 #endif
 
 namespace runtime_tiles {
-// Eight pages of six slots: a screen holds at most one tile per slot (firmware 0.2.62+; twenty before).
-constexpr size_t SLOTS_PER_PAGE = 6;
-// Explicit grid positions (0.2.26+) address at most eight pages of six slots.
+// The page grid: two columns and three rows unless the board profile says otherwise (SDS fork: the 10-inch panel
+// builds with -DSMART_DISPLAY_COLUMNS=4, twelve slots a page). ESP Screen Manager keeps the same numbers per board.
+#ifndef SMART_DISPLAY_COLUMNS
+#define SMART_DISPLAY_COLUMNS 2
+#endif
+#ifndef SMART_DISPLAY_ROWS
+#define SMART_DISPLAY_ROWS 3
+#endif
+constexpr size_t COLUMNS = SMART_DISPLAY_COLUMNS;
+constexpr size_t ROWS = SMART_DISPLAY_ROWS;
+static_assert(COLUMNS >= 2 && COLUMNS <= 4 && ROWS == 3, "a page is two to four columns of three rows");
+// Eight pages of COLUMNS x ROWS slots: a screen holds at most one tile per slot (firmware 0.2.62+; twenty before).
+constexpr size_t SLOTS_PER_PAGE = COLUMNS * ROWS;
+// Explicit grid positions (0.2.26+) address at most eight pages.
 constexpr size_t MAX_PAGES = 8;
 constexpr size_t MAX_SLOTS = MAX_PAGES * SLOTS_PER_PAGE;
-constexpr size_t MAX_TILES = MAX_SLOTS;
+// Forty-eight tiles at most, whatever the grid: one dirty bit each below, and what the manager allows.
+constexpr size_t MAX_TILES = MAX_SLOTS < 48 ? MAX_SLOTS : 48;
 // One bit per tile for the cards the next render draws again (firmware 0.2.65+). Firmware 0.2.62-0.2.64 kept 32 bits
 // while a screen holds 48 tiles, so a state for tile 33 to 48 redrew the whole page. 0 beyond them: draw everything.
 static_assert(MAX_TILES <= 64, "one dirty bit per tile");
@@ -329,8 +341,8 @@ struct Tile {
   // A navigation tile (screen.page_<n>, firmware 0.2.62+) and the page it goes to, counted from one.
   bool is_page() const { return page_entity(entity); }
   int page_target() const { return is_page() ? entity[12] - '0' : 0; }
-  // Slots a tile takes: one, a row of two, or the six of a page.
-  unsigned cells() const { return full ? SLOTS_PER_PAGE : wide ? 2u : 1u; }
+  // Slots a tile takes: one, a whole row, or the whole page.
+  unsigned cells() const { return full ? SLOTS_PER_PAGE : wide ? static_cast<unsigned>(COLUMNS) : 1u; }
   // A scene, button or input button that never ran is "unknown" in Home Assistant, which still lets you press it
   // (hui-button-entity-row disables only an unavailable one): its state is the moment it last ran (firmware 0.2.58+).
   bool available() const {
@@ -377,7 +389,7 @@ struct Tile {
     return domain() == "cover" || active();
   }
 };
-// Slot position of a tile within the fixed two-column, three-row pages.
+// Slot position of a tile within the COLUMNS x ROWS pages.
 struct Placement { uint8_t page = 0, slot = 0; };
 #ifdef USE_ESP32
 // ESPHome's allocator prefers PSRAM and falls back to the internal heap; this wrapper gives it the comparison
@@ -412,14 +424,14 @@ inline size_t (*tile_room)() = largest_tile_block;
 #else
 inline size_t (*tile_room)() = nullptr;
 #endif
-// Wide tiles start in the left column and take the whole row; a right-column gap before them stays
+// Wide tiles start in the left column and take the whole row; a gap to their right before them stays
 // empty. A full tile starts a page of its own; the slots it leaves behind stay empty. Returns the page
 // count (at least one).
 inline unsigned pack(const TileList &tiles, size_t count, std::array<Placement, MAX_TILES> &out) {
   unsigned position = 0;
   for (size_t i = 0; i < count && i < MAX_TILES; ++i) {
     if (tiles[i].full && position % SLOTS_PER_PAGE) position += SLOTS_PER_PAGE - position % SLOTS_PER_PAGE;
-    else if (tiles[i].wide && position % 2 == 1) ++position;
+    else if (tiles[i].wide && position % COLUMNS) position += COLUMNS - position % COLUMNS;
     out[i] = {static_cast<uint8_t>(position / SLOTS_PER_PAGE), static_cast<uint8_t>(position % SLOTS_PER_PAGE)};
     position += tiles[i].cells();
   }
@@ -510,7 +522,7 @@ inline unsigned place(const Model &m, std::array<Placement, MAX_TILES> &out) {
   for (size_t i = 0; i < m.count && i < MAX_TILES; ++i) {
     unsigned slot = m.slots[i];
     if (m.tiles[i].full) slot -= slot % SLOTS_PER_PAGE;
-    else if (m.tiles[i].wide) slot &= ~1u;
+    else if (m.tiles[i].wide) slot -= slot % COLUMNS;
     out[i] = {static_cast<uint8_t>(slot / SLOTS_PER_PAGE), static_cast<uint8_t>(slot % SLOTS_PER_PAGE)};
     last = std::max(last, slot + m.tiles[i].cells());
   }

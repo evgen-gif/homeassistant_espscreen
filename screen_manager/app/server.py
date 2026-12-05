@@ -21,7 +21,8 @@ from updates import Updater
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 from core import BIG_BOARDS, FIXED_ROTATION_BOARDS, REFS, BROADCAST_EVENTS, BROADCAST_SHOW, BUILTIN, CAMERA_DOMAINS, entity_id, SETTINGS_BESIDE_BLOCK, TILE_EVENTS, TILE_RESULT_EVENT, layout_snapshot, match_screen, HEADER_MIN_FIRMWARE, NAME_TILE_SETTINGS, TRANSPORT_MIN_FIRMWARE, alert_camera, alert_data, alert_reference, alert_service, alert_targets, backgrounds, builtin_name, controls_catalogue, device_prefixes, discover, discover_screens, encode, extras, forecast_kinds, header_items, inbox_prefix, message_action, min_firmware, packets, revision, screen_items, state_message, validate_header, validate_layout, validate_settings
 from core import SETTING_ENTITIES, SETTING_RULES, setting_action, setting_entities, setting_from_state, state_word
-from core import PAGE_TILE_REPEAT_MIN_FIRMWARE, SLOTS_PER_PAGE, firmware_features, packed_slots, run_tile_event, screen_firmware, version_text
+from core import (DEFAULT_GRID, GRID_MIN_FIRMWARE, GRIDS, PAGE_TILE_REPEAT_MIN_FIRMWARE, firmware_features, grid_of, on_grid, packed_slots,
+                  regrid_layout, run_tile_event, screen_firmware, version_text)
 import header_bar
 import history_card
 import i18n
@@ -766,6 +767,34 @@ class Manager:
             screen = self.screen(inbox) or {}
         return screen_firmware(screen)
 
+    def screen_grid(self, inbox, screen=None, current=None):
+        """The page grid a screen draws (SDS fork): its board's own (core.GRIDS) on firmware that has it, two by three
+        otherwise. While the firmware is unknown the layout keeps the grid it has (`current`), so a restart never
+        repacks the tiles."""
+        if screen is None:
+            screen = self.screen(inbox) or {}
+        board_grid = GRIDS.get(screen.get('board'))
+        if board_grid is None:
+            return DEFAULT_GRID
+        version = self.firmware_version(inbox, screen)
+        if version is None:
+            return current or DEFAULT_GRID
+        return board_grid if version >= GRID_MIN_FIRMWARE else DEFAULT_GRID
+
+    def on_screen_grid(self, inbox, layout, screen=None):
+        """The layout on the grid its screen draws; repacked and stored when the screen's grid changed (an update to
+        firmware with a wider page, or back)."""
+        grid = self.screen_grid(inbox, screen, grid_of(layout))
+        if grid_of(layout) == grid:
+            return layout
+        layout = regrid_layout(layout, grid)
+        LOG.info('%s: tiles repacked for a %d x %d page', inbox, *grid)
+        updated = {**self.layouts, inbox: layout}
+        self.write_layouts(updated)
+        self.layouts = updated
+        self.sent.pop(inbox, None)
+        return layout
+
     def supports_twenty(self, inbox):
         version=self.firmware_version(inbox)
         return bool(version) and version >= (0,2,7)
@@ -1112,6 +1141,8 @@ class Manager:
         if screen is None:
             raise ValueError(t('addon.errors.not_paired'))
         layout = validate_layout(data)
+        # SDS fork: the tiles go on the grid the screen draws; a layout made for another grid is repacked.
+        layout = regrid_layout(layout, self.screen_grid(inbox, screen, grid_of(self.layouts.get(inbox) or layout)))
         # A CYD has no memory for camera images, whatever its firmware; say so before asking for an update.
         if any(t['entity'].split('.')[0] in CAMERA_DOMAINS for t in layout['tiles']) and screen.get('board') not in camera_feed.BOXES:
             raise ValueError(t('addon.errors.layout.camera_guition'))
@@ -1152,8 +1183,9 @@ class Manager:
         # Restored options can widen a tile: an editor without positions packs again with
         # the real widths, and explicit positions are checked once more for overlap.
         if not any(isinstance(t, dict) and 'slot' in t for t in data.get('tiles', [])):
-            for tile, slot in zip(layout['tiles'], packed_slots(layout['tiles'])):
-                tile['slot'] = slot
+            with on_grid(grid_of(layout)):
+                for tile, slot in zip(layout['tiles'], packed_slots(layout['tiles'])):
+                    tile['slot'] = slot
         layout = validate_layout(layout)
         known = {e['id'] for e in entities} | set(BUILTIN)
         if any(t['entity'] not in known for t in layout['tiles']):
@@ -1358,6 +1390,7 @@ class Manager:
             i18n.SCREEN.reset(token)
 
     async def _sync_one(self, inbox, layout, force, screen, dirty, context):
+        layout = self.on_screen_grid(inbox, layout, screen)
         needed = self.needs_firmware(inbox, layout, screen)
         if needed:
             self.status[inbox]=english('addon.status.firmware_needed', version=needed)
@@ -1707,7 +1740,9 @@ class Manager:
         inbox = self.aliases.get(screen['id'], screen['id'])
         # Firmware 0.2.65+ takes a navigation tile on several pages; an older screen keeps one per page it goes to.
         repeat = (self.firmware_version(inbox, screen) or (0, 0, 0)) >= PAGE_TILE_REPEAT_MIN_FIRMWARE
-        layout, tile = run_tile_event(self.layouts.get(inbox) or {'title': screen['name'], 'tiles': []}, TILE_EVENTS[event_type], data, repeat)
+        base = self.layouts.get(inbox) or {'title': screen['name'], 'tiles': []}
+        base = regrid_layout(validate_layout(base), self.screen_grid(inbox, screen, grid_of(base)))
+        layout, tile = run_tile_event(base, TILE_EVENTS[event_type], data, repeat)
         await self.check_supported(inbox, layout)
         self.save(inbox, layout)
         return screen, tile
@@ -1724,7 +1759,8 @@ class Manager:
                 answer.update(ok=True, screen=screen['name'])
                 if tile is not None and 'slot' in tile:
                     # Which tile it was, which matters for a navigation tile that is on several pages (app 0.2.78).
-                    answer.update(page=tile['slot'] // SLOTS_PER_PAGE + 1, slot=tile['slot'])
+                    columns, rows = grid_of(self.layouts.get(self.aliases.get(screen['id'], screen['id'])) or {})
+                    answer.update(page=tile['slot'] // (columns * rows) + 1, slot=tile['slot'])
                 LOG.info('%s: %s on %s', event_type, answer['entity'] or 'order', screen['name'])
                 await self.publish_layouts()
             except Exception as error:
@@ -1825,6 +1861,11 @@ def create_app(manager, development=False):
         for screen in screens:
             # A screen without tiles yet: the title the screen itself shows without one, in its language (app 0.2.90).
             screen['layout'] = manager.layouts.get(screen['id'], {'title': screen_t('screen.status.home'), 'tiles': []})
+            # SDS fork: the editor draws the page grid the screen has (a layout not yet repacked shows repacked).
+            grid = manager.screen_grid(screen['id'], screen, grid_of(screen['layout']))
+            if grid_of(screen['layout']) != grid:
+                screen['layout'] = regrid_layout(validate_layout(screen['layout'], stored=True), grid)
+            screen['grid'] = list(grid)
             screen['settings'] = manager.settings_view(screen)
             # The delivery and our own word for a screen that reports nothing, in the editor's language (app 0.2.90).
             status = manager.status.get(screen['id'])

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   arrange, cellsOf, controlsLabel, defaultOptions, effectiveControls, firstFree, fits, hasGaps, MAX_PAGES, MAX_SLOTS, nearestFree,
-  newTile, normalize, occupied, packSlots, pageCount, pageStart, pageTarget, rowStart, sizeOf, SLOTS_PER_PAGE, spanOf, strandedPages, tileLimit,
+  newTile, normalize, occupied, packSlots, pageCount, pageStart, pageTarget, rowStart, setGrid, sizeOf, SLOTS_PER_PAGE, spanOf, strandedPages, tileLimit,
   versionAtLeast,
 } from "../src/model/layout";
 import type { Inventory, Layout, Tile } from "../src/types";
@@ -172,5 +172,24 @@ describe("pages that only Go to page tiles reach (firmware 0.2.69)", () => {
     // A tile to page 3 that sits on a page nobody reaches leaves page 3 out too.
     expect(strandedPages(entries([nav(3, 6)]), 3)).toEqual({ tiles: 1, targets: [3], unreachable: [2, 3], noWayBack: [] });
     expect(strandedPages(entries([tile("light.a", 0)]), 1)).toEqual({ tiles: 0, targets: [], unreachable: [], noWayBack: [] });
+  });
+});
+
+// SDS fork: a screen with a wider page grid (the 10-inch panel, 4 x 3).
+describe("a 4 x 3 page grid", () => {
+  it("packs twelve tiles a page, a wide one across the whole row and a full one on a page of its own", () => {
+    setGrid([4, 3]);
+    try {
+      expect(SLOTS_PER_PAGE).toBe(12);
+      const card = (size?: string) => ({ entity: "light.x", name: "", slot: -1, ...(size ? { options: { size } } : {}) }) as any;
+      expect(packSlots([card(), card("wide"), card(), card("full"), card()])).toEqual([0, 4, 8, 12, 24]);
+      expect(cellsOf(4, "wide")).toEqual([4, 5, 6, 7]);
+      expect(fits(new Set(), 2, "wide")).toBe(false);
+      expect(fits(new Set(), 92, "wide")).toBe(true);
+      expect(fits(new Set(), 93, "single")).toBe(true);
+    } finally {
+      setGrid(undefined);
+    }
+    expect(SLOTS_PER_PAGE).toBe(6);
   });
 });
