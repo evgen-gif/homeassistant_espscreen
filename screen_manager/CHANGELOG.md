@@ -1,3 +1,9 @@
+## 0.2.197 (firmware 0.2.183)
+
+The SDS fork: cards that do not flash grey.
+
+- **Energy, weather and home, two-key cards.** A state message without the card's companion values (as around a tap) keeps the last ones instead of emptying them: the power row flashed grey, its battery bar gone, between two full messages.
+
 ## 0.2.196 (firmware 0.2.182)
 
 The SDS fork: the two-key switch answers at once.

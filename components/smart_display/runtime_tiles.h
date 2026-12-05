@@ -685,14 +685,23 @@ inline std::string receive(const std::string &payload) {
       next.flow_grid=number(e["g"]);next.flow_bat=number(e["b"]);next.flow_pv=number(e["p"]);next.flow_soc=number(e["s"]);
       next.flow_minutes=e["m"].is<int>()?std::max(-1,e["m"].as<int>()):-1;
       next.flow_online=e["o"].is<int>()?(e["o"].as<int>()?1:0):-1;
+    } else if (tile.entity == entity) {
+      // A message without the companions (a state alone, sent around a tap) keeps the last ones: emptied, the card
+      // flashed grey between two messages that had them.
+      const auto &was=tile.extra();
+      next.flow_grid=was.flow_grid;next.flow_bat=was.flow_bat;next.flow_pv=was.flow_pv;next.flow_soc=was.flow_soc;
+      next.flow_minutes=was.flow_minutes;next.flow_online=was.flow_online;
     }
     // The weather and home card (SDS fork): {"hm":{"o":outdoor °,"i":indoor °,"h":humidity %,"c":CO2 ppm}}.
     auto hm=extra["hm"];
     if(hm.is<JsonObject>()){next.home_out=number(hm["o"]);next.home_in=number(hm["i"]);next.home_hum=number(hm["h"]);next.home_co2=number(hm["c"]);}
+    else if(tile.entity==entity){const auto &was=tile.extra();next.home_out=was.home_out;next.home_in=was.home_in;next.home_hum=was.home_hum;next.home_co2=was.home_co2;}
     // A two-key switch (SDS fork): {"pr":{"e":entity,"s":state,"n":name}}.
     auto pr=extra["pr"];
     if(pr.is<JsonObject>() && valid_entity(string(pr["e"],120))){
       next.pair_entity=string(pr["e"],120);next.pair_state=string(pr["s"],32);next.pair_name=string(pr["n"],80);
+    } else if(tile.entity==entity && !tile.extra().pair_entity.empty()){
+      const auto &was=tile.extra();next.pair_entity=was.pair_entity;next.pair_state=was.pair_state;next.pair_name=was.pair_name;
     }
     tile.current = number(a["current_temperature"]);
     tile.target = number(a["temperature"]);
