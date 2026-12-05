@@ -2913,7 +2913,7 @@ inline void render_battery(Widgets &w,const Tile &t,bool large,int width,int hei
 struct FlowNode { const char *icon; uint32_t colour; std::string value, caption; float watts; bool shown; };
 inline void render_energy(Widgets &w,const Tile &t,bool large,int width,int height) {
   const bool flow=w.full;
-  begin_extra(w,flow?"flow":"flowrow",width,height);
+  begin_extra(w,flow?"flow":"flowapp",width,height);
   const lv_font_t *title_font=w.title_font,*value_font=flow&&watch_value_font?watch_value_font:w.value_font,*icon_font=w.icon_font;
   int title_h=lv_font_get_line_height(title_font),value_h=lv_font_get_line_height(value_font),icon_h=lv_font_get_line_height(icon_font);
   const auto &e=t.extra();
@@ -2931,39 +2931,86 @@ inline void render_energy(Widgets &w,const Tile &t,bool large,int width,int heig
       std::string(tr(txt::energy_battery))+(charging?" · "+power_text(bat):discharging?" · "+power_text(-bat):""),bat,std::isfinite(bat)||std::isfinite(soc)},
     {"\U000F02DC",theme::ha::PURPLE,power_text(load),t.name.empty()?tr(txt::energy_home):t.name,load,true},
   }};
-  text_part(w,0,title_font,0,0,width,LV_TEXT_ALIGN_LEFT,flow?(t.name.empty()?tr(txt::energy_home):t.name):"");
+  if(flow)text_part(w,0,title_font,0,0,width,LV_TEXT_ALIGN_LEFT,t.name.empty()?tr(txt::energy_home):t.name);
   if(!flow){
-    // The row (SDS fork, 2026-12-05): three blocks parted by hairlines. The grid: a small coloured icon and in words
-    // whether it is there, the power under it. The battery: its charge large and a slim bar filled to it, what flows
-    // under it. The house: its load. Parts 1-3 grid, 4-7 battery, 8-10 house, 11-12 hairlines.
-    for(unsigned k=13;k<36;++k)hide_part(w,k);
-    const lv_font_t *small_icon=mini_icon_font?mini_icon_font:icon_font;int sicon=lv_font_get_line_height(small_icon);
-    const int pad=large?20:8,col=width/3,line=theme::hex(theme::LINE);
-    for(int k=0;k<2;++k)part_box(w,11+k,col*(k+1),large?8:4,1,height-(large?16:8),0,line,LV_OPA_COVER,0,0);
-    int block=value_h+title_h,y=std::max(0,(height-block)/2);
+    // The row (SDS fork, 2026-12-05), drawn as the inverter makers' apps draw their station: the grid and the battery in
+    // white tiles at the left, the inverter in a blue frame in the middle, the house at the right, thin lines between
+    // them with dots that step the way the power goes, and a faint house behind it all. No sun.
+    // Parts: 0 house outline; grid 1 tile 2 icon 3 value 4 words; battery 5-8; inverter 9-10; house 11-14;
+    // lines 15 grid 16 battery 17 house; dots 18-26 (three a line). Points: 0-6 outline, 8-11, 12-15, 16-17 the lines.
+    for(unsigned k=27;k<36;++k)hide_part(w,k);
+    const int box=std::clamp(height*42/100,40,large?76:56),r=large?16:10,gap=large?14:8,pad=large?8:4;
+    const int ya=height*27/100,yb=height-height*27/100,ym=height/2;
+    const uint32_t card=theme::hex(theme::CARD),line_c=theme::hex(theme::LINE),soft=theme::hex(theme::MUTED);
+    const uint32_t blue=theme::foreground(theme::ha::BLUE);
+    auto tile_box=[&](unsigned i,int x,int y,uint32_t border,int bw){
+      auto *b=part_box(w,i,x,y,box,box,r,card,LV_OPA_COVER,border,bw);
+      lv_obj_set_style_shadow_width(b,large?22:12,0);lv_obj_set_style_shadow_opa(b,theme::dark?LV_OPA_0:LV_OPA_20,0);
+      lv_obj_set_style_shadow_color(b,lv_color_hex(theme::hex(theme::INK)),0);lv_obj_set_style_shadow_offset_y(b,large?4:2,0);return b;};
+    auto glyph=[&](unsigned i,int x,int y,const char *g,uint32_t c){
+      auto *o=text_part(w,i,icon_font,x,y+(box-icon_h)/2,box,LV_TEXT_ALIGN_CENTER,g);set_text_colour(o,c);};
+    auto words=[&](unsigned i,int x,int yc,int tw,const std::string &v,uint32_t vc,const std::string &c,uint32_t cc){
+      int top=yc-(value_h+title_h)/2;
+      auto *a=text_part(w,i,value_font,x,top,tw,LV_TEXT_ALIGN_LEFT,v);set_text_colour(a,vc);
+      auto *b=text_part(w,i+1,title_font,x,top+value_h,tw,LV_TEXT_ALIGN_LEFT,c);set_text_colour(b,cc);};
+    // The faint house behind: walls and a roof over the right two thirds.
+    {
+      int hx0=width*40/100,hx1=width-pad,peak=std::max(2,ym-height*46/100),eave=height*30/100,base=height-2,hmid=(hx0+hx1)/2;
+      lv_point_precise_t *o=w.points;
+      o[0]={(lv_value_precise_t)hx0,(lv_value_precise_t)base};o[1]={(lv_value_precise_t)hx0,(lv_value_precise_t)eave};
+      o[2]={(lv_value_precise_t)hmid,(lv_value_precise_t)peak};o[3]={(lv_value_precise_t)hx1,(lv_value_precise_t)eave};
+      o[4]={(lv_value_precise_t)hx1,(lv_value_precise_t)base};o[5]=o[0];
+      auto *hl=part_line(w,0,o,6,large?3:2);lv_obj_set_style_line_color(hl,lv_color_hex(theme::mix(line_c,card,128)),0);lv_obj_remove_flag(hl,LV_OBJ_FLAG_HIDDEN);
+    }
+    const int tw=width*20/100;
     // Grid.
     const int8_t online=e.flow_online;
-    uint32_t gc=online==0?theme::ha::RED:online==1||importing?theme::ha::GREEN:theme::ha::GREY;
-    auto *gi=text_part(w,1,small_icon,pad,y+(value_h-sicon)/2,sicon,LV_TEXT_ALIGN_LEFT,"\U000F0D3E");set_text_colour(gi,theme::foreground(gc));
-    std::string gw=online==0?tr(txt::energy_off_grid):online==1?tr(txt::energy_on_grid):tr(txt::energy_grid);
-    auto *gv=text_part(w,2,value_font,pad+sicon+8,y,col-2*pad-sicon-8,LV_TEXT_ALIGN_LEFT,gw);set_text_colour(gv,online==0?theme::foreground(theme::ha::RED):ink);
-    std::string gcap=std::isfinite(grid)?power_text(std::fabs(grid))+(importing?std::string(" · ")+tr(txt::energy_import):exporting?std::string(" · ")+tr(txt::energy_export):""):"";
-    auto *gcp=text_part(w,3,title_font,pad+sicon+8,y+value_h,col-2*pad-sicon-8,LV_TEXT_ALIGN_LEFT,gcap);set_text_colour(gcp,muted);
-    // Battery.
-    int bx=col+pad,bw=col-2*pad,bar=large?8:4;
+    tile_box(1,pad,ya-box/2,line_c,1);glyph(2,pad,ya-box/2,"\U000F0D3E",online==0?theme::foreground(theme::ha::RED):ink);
+    words(3,pad+box+gap,ya,tw,std::isfinite(grid)?power_text(std::fabs(grid)):"—",ink,
+          online==0?tr(txt::energy_off_grid):online==1?tr(txt::energy_on_grid):tr(txt::energy_grid),
+          online==0?theme::foreground(theme::ha::RED):online==1?theme::foreground(theme::ha::GREEN):soft);
+    // Battery: the level's own glyph, coloured as its charge.
     uint32_t bc=charging?theme::ha::CHARGING:std::isfinite(soc)?(soc<=20?theme::ha::RED:soc<=40?theme::ha::ORANGE:theme::ha::GREEN):theme::ha::GREY;
-    int by=std::max(0,(height-(value_h+bar+6+title_h))/2);
-    auto *bv=text_part(w,4,value_font,bx,by,bw,LV_TEXT_ALIGN_LEFT,std::isfinite(soc)?std::string(tr(txt::energy_battery))+" "+screen_text::percent(int(std::lround(soc))):tr(txt::energy_battery));set_text_colour(bv,ink);
-    part_box(w,5,bx,by+value_h+3,bw,bar,bar/2,theme::hex(theme::TRACK),LV_OPA_COVER,0,0);
-    int fw=std::isfinite(soc)?std::max(bar,int(bw*std::clamp(soc,0.0f,100.0f)/100)):0;
-    if(fw>0)part_box(w,6,bx,by+value_h+3,fw,bar,bar/2,theme::foreground(bc),LV_OPA_COVER,0,0);else hide_part(w,6);
-    std::string bcap=charging?std::string(tr(txt::energy_charging))+" "+power_text(bat):discharging?std::string(tr(txt::energy_discharging))+" "+power_text(-bat):tr(txt::energy_idle);
-    auto *bcp=text_part(w,7,title_font,bx,by+value_h+bar+6,bw,LV_TEXT_ALIGN_LEFT,bcap);set_text_colour(bcp,muted);
+    uint32_t level=0xF0079;
+    if(charging)level=0xF0084;
+    else if(std::isfinite(soc)&&soc<95){int step=std::clamp(int(soc+5)/10,1,9);level=0xF007A+step-1;}
+    if(!has_icon_glyph(level))level=0xF0079;
+    tile_box(5,pad,yb-box/2,line_c,1);glyph(6,pad,yb-box/2,tile_icon::utf8(level).c_str(),theme::foreground(bc));
+    words(7,pad+box+gap,yb,tw,std::isfinite(soc)?screen_text::percent(int(std::lround(soc))):"—",ink,
+          charging?std::string(tr(txt::energy_charging))+" "+power_text(bat):discharging?std::string(tr(txt::energy_discharging))+" "+power_text(-bat):tr(txt::energy_idle),soft);
+    // Inverter.
+    const int ix=width*46/100-box/2,iy=ym-box/2;
+    tile_box(9,ix,iy,blue,large?3:2);glyph(10,ix,iy,"\U000F0241",blue);
     // House.
-    int hx=2*col+pad;
-    auto *hi=text_part(w,8,small_icon,hx,y+(value_h-sicon)/2,sicon,LV_TEXT_ALIGN_LEFT,"\U000F02DC");set_text_colour(hi,theme::foreground(theme::ha::PURPLE));
-    auto *hv=text_part(w,9,value_font,hx+sicon+8,y,col-2*pad-sicon-8,LV_TEXT_ALIGN_LEFT,power_text(load));set_text_colour(hv,ink);
-    auto *hc=text_part(w,10,title_font,hx+sicon+8,y+value_h,col-2*pad-sicon-8,LV_TEXT_ALIGN_LEFT,t.name.empty()?tr(txt::energy_home):t.name);set_text_colour(hc,muted);
+    const int hx=width*70/100;
+    tile_box(11,hx,ym-box/2,line_c,1);glyph(12,hx,ym-box/2,"\U000F02DC",ink);
+    words(13,hx+box+gap,ym,width-pad-(hx+box+gap),power_text(load),ink,t.name.empty()?tr(txt::energy_home):t.name,soft);
+    // Lines: the grid's and the battery's elbow into the inverter's left side, the house's straight from its right.
+    const int sx=pad+box+gap+tw+gap,xm=ix-(large?28:14),in1=ym-box/4,in2=ym+box/4;
+    lv_point_precise_t *gl=w.points+8,*bl=w.points+12,*hl=w.points+16;
+    gl[0]={(lv_value_precise_t)sx,(lv_value_precise_t)ya};gl[1]={(lv_value_precise_t)xm,(lv_value_precise_t)ya};gl[2]={(lv_value_precise_t)xm,(lv_value_precise_t)in1};gl[3]={(lv_value_precise_t)(ix-3),(lv_value_precise_t)in1};
+    bl[0]={(lv_value_precise_t)sx,(lv_value_precise_t)yb};bl[1]={(lv_value_precise_t)xm,(lv_value_precise_t)yb};bl[2]={(lv_value_precise_t)xm,(lv_value_precise_t)in2};bl[3]={(lv_value_precise_t)(ix-3),(lv_value_precise_t)in2};
+    hl[0]={(lv_value_precise_t)(ix+box+3),(lv_value_precise_t)ym};hl[1]={(lv_value_precise_t)(hx-3),(lv_value_precise_t)ym};
+    struct Run{unsigned part;lv_point_precise_t *pts;unsigned n;bool active,inward;uint32_t colour;};
+    const bool grid_on=std::isfinite(grid)&&std::fabs(grid)>=10,bat_on=charging||discharging,home_on=std::isfinite(load)&&load>=10;
+    Run runs[3]={{15,gl,4,grid_on,importing,blue},{16,bl,4,bat_on,discharging,theme::foreground(bc)},{17,hl,2,home_on,false,blue}};
+    const auto now_s=esphome::millis()/1000;const int dot=large?12:8;
+    for(unsigned n=0;n<3;++n){
+      const auto &u=runs[n];
+      auto *ln=part_line(w,u.part,u.pts,u.n,large?3:2);lv_obj_set_style_line_color(ln,lv_color_hex(u.active?soft:line_c),0);lv_obj_remove_flag(ln,LV_OBJ_FLAG_HIDDEN);
+      float total=0;for(unsigned k=1;k<u.n;++k)total+=std::fabs(float(u.pts[k].x-u.pts[k-1].x))+std::fabs(float(u.pts[k].y-u.pts[k-1].y));
+      for(unsigned d=0;d<3;++d){
+        unsigned part=18+3*n+d;
+        if(!u.active||!awake()||total<1){hide_part(w,part);continue;}
+        float phase=float((now_s+d*2)%6)/6.0f;
+        // Towards the inverter: the line's own way for the grid and the battery; the house's runs from it.
+        if(n<2 && !u.inward)phase=1-phase;
+        float at=phase*total;float px=u.pts[0].x,py=u.pts[0].y;
+        for(unsigned k=1;k<u.n;++k){float seg=std::fabs(float(u.pts[k].x-u.pts[k-1].x))+std::fabs(float(u.pts[k].y-u.pts[k-1].y));
+          if(at<=seg||k==u.n-1){float f=seg>0?std::min(1.0f,at/seg):0;px=u.pts[k-1].x+(u.pts[k].x-u.pts[k-1].x)*f;py=u.pts[k-1].y+(u.pts[k].y-u.pts[k-1].y)*f;break;}at-=seg;}
+        auto *p=dot_part(w,part,int(px)-dot/2,int(py)-dot/2,dot);lv_obj_set_style_bg_color(p,lv_color_hex(u.colour),0);lv_obj_set_style_bg_opa(p,LV_OPA_COVER,0);
+      }
+    }
     return;
   }
   // The diagram: the inverter in the middle, the grid at the left, the house at the right, the sun above, the battery
@@ -3802,7 +3849,7 @@ inline void render_slot(size_t slot) {
   // in the media colours, not the card's.
   // The SDS fork's cards (energy, gauge, battery, weather and home, two-key switch) paint every part themselves on each
   // render too: repainted here, a lit key and the battery bar turned the muted grey until the next render.
-  const bool own_colours=w.extra_mode=="media"||w.extra_mode=="split"||w.extra_mode=="home"||w.extra_mode=="flowrow"||
+  const bool own_colours=w.extra_mode=="media"||w.extra_mode=="split"||w.extra_mode=="home"||w.extra_mode=="flowrow"||w.extra_mode=="flowapp"||
                          w.extra_mode=="flow"||w.extra_mode=="gauge"||w.extra_mode=="battery";
   for(unsigned i=0;i<w.parts.size() && !own_colours;++i){
     auto *p=w.parts[i];if(!p || lv_obj_check_type(p,&lv_image_class))continue;
@@ -4461,7 +4508,7 @@ inline void tick() {
       const auto &t=model.tiles[w.index];
       if(((t.is_clock() || t.display=="clock_weather") && new_minute) || (t.domain()=="timer" && t.state=="active") || (t.domain()=="sun" && second%60==0))card(w.index);
       // The power flow's dots step along their lines once a second while the screen is awake (SDS fork).
-      else if(w.extra_mode=="flow" && t.display=="energy" && awake())card(w.index);
+      else if((w.extra_mode=="flow"||w.extra_mode=="flowapp") && t.display=="energy" && awake())card(w.index);
       // A media tile over the whole page: its bar runs on while the track plays (firmware 0.2.64+).
       if(w.extra_mode=="media" && w.extra && !lv_obj_has_flag(w.extra,LV_OBJ_FLAG_HIDDEN) && w.parts[5] && !lv_obj_has_flag(w.parts[5],LV_OBJ_FLAG_HIDDEN))media_progress(t,w.parts[5],w.parts[6],w.media_bar_w);
       // The second hand moves on its own: only its line is redrawn, and it hides during standby. Only while the

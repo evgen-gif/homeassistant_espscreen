@@ -1,3 +1,9 @@
+## 0.2.200 (firmware 0.2.186)
+
+The SDS fork: the power row as a station.
+
+- **Energy row.** Drawn as the inverter apps draw a station: the grid and the battery in white tiles at the left (the grid's words green when it is there, red when it is gone; the battery's glyph showing its level), the inverter in a blue frame in the middle, the house at the right, thin lines with dots stepping the way the power goes, and a faint house behind. No sun.
+
 ## 0.2.199 (firmware 0.2.185)
 
 The SDS fork: the fork's cards keep their colours.
