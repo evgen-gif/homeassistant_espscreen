@@ -1,3 +1,11 @@
+## 0.2.195 (firmware 0.2.181)
+
+The SDS fork: a compact energy row and clearer keys.
+
+- **The energy row, compact.** A wide power-flow card is now three blocks parted by hairlines: the grid with a small icon and, in words, whether it is there (name a binary sensor in the new `online` companion; red when it is gone), the battery's charge with a slim bar and what flows, and the house's load.
+- **Two-key switch.** A key that is on is amber, as a light that is on everywhere else, instead of the dark accent.
+- The weather and home card writes CO2 in letters the screen's fonts have.
+
 ## 0.2.194 (firmware 0.2.180)
 
 The SDS fork: the weather and home card.

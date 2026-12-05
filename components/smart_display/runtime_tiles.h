@@ -684,6 +684,7 @@ inline std::string receive(const std::string &payload) {
     if(e.is<JsonObject>()){
       next.flow_grid=number(e["g"]);next.flow_bat=number(e["b"]);next.flow_pv=number(e["p"]);next.flow_soc=number(e["s"]);
       next.flow_minutes=e["m"].is<int>()?std::max(-1,e["m"].as<int>()):-1;
+      next.flow_online=e["o"].is<int>()?(e["o"].as<int>()?1:0):-1;
     }
     // The weather and home card (SDS fork): {"hm":{"o":outdoor °,"i":indoor °,"h":humidity %,"c":CO2 ppm}}.
     auto hm=extra["hm"];
@@ -2761,59 +2762,6 @@ inline void render_forecast(Widgets &w,const Tile &t,bool large,int width,int he
     }
   }
 }
-// ---- The weather and home card (SDS fork, 2026-12-05) ----
-// One wide card instead of separate tiles: the weather now with the station's outdoor temperature, the temperature and
-// humidity indoors, the CO2 with a coloured word, and the next two days. Hairlines part the four blocks. Parts: 0 icon,
-// 1 outdoor °, 2 condition, 3 indoor label, 4 indoor °, 5 humidity, 6 CO2 label, 7 CO2 value, 8 CO2 word, 9 CO2 dot,
-// 10-15 two days (name, icon, temperatures), 16-18 the hairlines.
-inline void render_home(Widgets &w,const Tile &t,bool large,int width,int height) {
-  begin_extra(w,"home",width,height);
-  const auto &e=t.extra();
-  const lv_font_t *label_font=lv_obj_get_style_text_font(w.title,LV_PART_MAIN);
-  const lv_font_t *big=watch_value_font?watch_value_font:w.value_font,*text=w.value_font,*day_icon=mini_icon_font?mini_icon_font:w.icon_font;
-  const int label_h=lv_font_get_line_height(label_font),big_h=lv_font_get_line_height(big),text_h=lv_font_get_line_height(text);
-  const int icon_h=lv_font_get_line_height(w.icon_font),day_icon_h=lv_font_get_line_height(day_icon),gap=large?20:8;
-  const int c1=width*30/100,c2=width*21/100,c3=width*21/100,c4=width-c1-c2-c3;
-  const int x2=c1,x3=c1+c2,x4=c1+c2+c3;
-  const uint32_t ink=ink_colour(w),muted=theme::hex(theme::MUTED),line=theme::hex(theme::LINE);
-  for(int k=0;k<3;++k)part_box(w,16+k,(k==0?x2:k==1?x3:x4)-1,large?8:4,1,height-(large?16:8),0,line,LV_OPA_COVER,0,0);
-  auto degrees=[](float v){char b[16];if(!std::isfinite(v))return std::string("—");snprintf(b,sizeof(b),"%.1f°",v);return screen_text::localize(b);};
-  // 1: the weather now; the station's outdoor temperature when there is one, else the forecast's.
-  float out=std::isfinite(e.home_out)?e.home_out:t.current;
-  int block=std::max(icon_h,big_h)+2+text_h,y=std::max(0,(height-block)/2);
-  auto *icon=weather_part(w,0,w.icon_font,0,y+(std::max(icon_h,big_h)-icon_h)/2,icon_h+4,LV_TEXT_ALIGN_LEFT,t.state,t.available());
-  if(lv_obj_check_type(icon,&lv_label_class))lv_obj_set_width(icon,icon_h+4);
-  auto *o=text_part(w,1,big,icon_h+gap/2+4,y+(std::max(icon_h,big_h)-big_h)/2,c1-icon_h-gap,LV_TEXT_ALIGN_LEFT,degrees(out));set_text_colour(o,ink);
-  auto *cond=text_part(w,2,text,0,y+std::max(icon_h,big_h)+2,c1-gap,LV_TEXT_ALIGN_LEFT,weather_text(t.state));set_text_colour(cond,muted);
-  if(lv_label_get_long_mode(cond)!=LV_LABEL_LONG_DOT)lv_label_set_long_mode(cond,LV_LABEL_LONG_DOT);
-  // 2: indoors.
-  int col=label_h+2+big_h+2+text_h,cy=std::max(0,(height-col)/2);
-  auto *il=text_part(w,3,label_font,x2+gap,cy,c2-2*gap,LV_TEXT_ALIGN_LEFT,tr(txt::home_indoor));set_text_colour(il,muted);
-  auto *iv=text_part(w,4,big,x2+gap,cy+label_h+2,c2-2*gap,LV_TEXT_ALIGN_LEFT,degrees(e.home_in));set_text_colour(iv,ink);
-  if(std::isfinite(e.home_hum)){auto *h=text_part(w,5,text,x2+gap,cy+label_h+2+big_h+2,c2-2*gap,LV_TEXT_ALIGN_LEFT,fill(txt::home_humidity,"n",int(std::lround(e.home_hum))));set_text_colour(h,muted);}
-  else hide_part(w,5);
-  // 3: CO2, its word and dot green below 800 ppm, amber below 1200, red above.
-  auto *cl=text_part(w,6,label_font,x3+gap,cy,c3-2*gap,LV_TEXT_ALIGN_LEFT,"CO₂");set_text_colour(cl,muted);
-  if(std::isfinite(e.home_co2)){
-    uint32_t tone=e.home_co2<800?theme::ha::GREEN:e.home_co2<1200?theme::ha::ORANGE:theme::ha::RED;
-    char b[16];snprintf(b,sizeof(b),"%.0f",e.home_co2);
-    auto *cv=text_part(w,7,big,x3+gap,cy+label_h+2,c3-2*gap,LV_TEXT_ALIGN_LEFT,screen_text::localize(b));set_text_colour(cv,ink);
-    int dot=std::max(8,text_h/2);
-    part_box(w,9,x3+gap,cy+label_h+2+big_h+2+(text_h-dot)/2,dot,dot,dot/2,theme::foreground(tone),LV_OPA_COVER,0,0);
-    auto *cw=text_part(w,8,text,x3+gap+dot+6,cy+label_h+2+big_h+2,c3-2*gap-dot-6,LV_TEXT_ALIGN_LEFT,
-                       tr(e.home_co2<800?txt::home_co2_good:e.home_co2<1200?txt::home_co2_stuffy:txt::home_co2_bad));
-    set_text_colour(cw,theme::foreground(tone));
-  }else{text_part(w,7,big,x3+gap,cy+label_h+2,c3-2*gap,LV_TEXT_ALIGN_LEFT,"—");hide_part(w,8);hide_part(w,9);}
-  // 4: the next two days.
-  int dw=(c4-gap)/2,rows=label_h+day_icon_h+text_h,top=std::max(0,(height-rows)/2);
-  for(unsigned k=0;k<2;++k){
-    static const Forecast none;bool has=k+1<e.forecast.size();const auto &f=has?e.forecast[k+1]:none;int x=x4+gap+k*dw;
-    char temps[24];if(has&&std::isfinite(f.high))snprintf(temps,sizeof(temps),std::isfinite(f.low)?"%.0f° / %.0f°":"%.0f°",f.high,f.low);else temps[0]=0;
-    auto *d=text_part(w,10+k*3,label_font,x,top,dw,LV_TEXT_ALIGN_CENTER,has?f.day:"");set_text_colour(d,muted);
-    if(has)weather_part(w,11+k*3,day_icon,x,top+label_h,dw,LV_TEXT_ALIGN_CENTER,f.condition);else hide_part(w,11+k*3);
-    auto *tp=text_part(w,12+k*3,text,x,top+label_h+day_icon_h,dw,LV_TEXT_ALIGN_CENTER,temps);set_text_colour(tp,ink);
-  }
-}
 // ---- Energy cards (SDS fork, 2026-09-21): a gauge, a battery and the power flow of a hybrid inverter ----
 // A rounded box: the body of the battery, its fill and its terminal.
 inline lv_obj_t *part_box(Widgets &w,unsigned i,int x,int y,int width,int height,int radius,uint32_t fill,lv_opa_t fill_opa,uint32_t border,int border_w) {
@@ -2974,28 +2922,37 @@ inline void render_energy(Widgets &w,const Tile &t,bool large,int width,int heig
   }};
   text_part(w,0,title_font,0,0,width,LV_TEXT_ALIGN_LEFT,flow?(t.name.empty()?tr(txt::energy_home):t.name):"");
   if(!flow){
-    // The row: the nodes that exist share the width; each is a tinted circle with its icon, the power under it, the words
-    // under that, all centred in its column.
-    for(unsigned n=0;n<4;++n)if(!nodes[n].shown)for(unsigned k=1+4*n;k<5+4*n;++k)hide_part(w,k);
-    for(unsigned k=17;k<35;++k)hide_part(w,k);
-    unsigned count=0;for(auto &n:nodes)if(n.shown)++count;
-    int column=width/std::max(1u,count),circle=std::min(large?56:32,std::max(24,height-value_h-title_h-(large?10:4)));
-    // Circle beside the words when the row is low (a double-width card on the P4 is 1000 by 150): the circle at the
-    // column's left, the power and the words stacked at its right.
-    const bool beside=height<circle+value_h+title_h+(large?10:4)||column>circle*4;
-    int i=0;
-    for(unsigned n=0;n<4;++n){
-      const auto &node=nodes[n];if(!node.shown)continue;
-      int x0=i*column;++i;uint32_t colour=theme::foreground(node.colour);
-      int block=beside?std::max(circle,value_h+title_h):circle+(large?6:2)+value_h+title_h,y=std::max(0,(height-block)/2);
-      int cxp=beside?x0+(large?8:4):x0+(column-circle)/2,cyp=beside?y+(block-circle)/2:y;
-      auto *c=dot_part(w,1+4*n,cxp,cyp,circle);lv_obj_set_style_bg_color(c,lv_color_hex(theme::tint(node.colour,large?60:70)),0);lv_obj_set_style_bg_opa(c,LV_OPA_COVER,0);
-      auto *ic=text_part(w,2+4*n,icon_font,cxp,cyp+(circle-icon_h)/2,circle,LV_TEXT_ALIGN_CENTER,node.icon);set_text_colour(ic,theme::icon(node.colour));
-      int tx=beside?cxp+circle+(large?10:6):x0,tw=beside?x0+column-tx:column,ty=beside?y+(block-value_h-title_h)/2:cyp+circle+(large?6:2);
-      auto *v=text_part(w,3+4*n,value_font,tx,ty,tw,beside?LV_TEXT_ALIGN_LEFT:LV_TEXT_ALIGN_CENTER,node.value);set_text_colour(v,node.watts!=0&&node.colour!=theme::ha::GREY?colour:ink);
-      auto *cap=text_part(w,4+4*n,title_font,tx,ty+value_h,tw,beside?LV_TEXT_ALIGN_LEFT:LV_TEXT_ALIGN_CENTER,node.caption);set_text_colour(cap,muted);
-      if(lv_label_get_long_mode(cap)!=LV_LABEL_LONG_DOT)lv_label_set_long_mode(cap,LV_LABEL_LONG_DOT);
-    }
+    // The row (SDS fork, 2026-12-05): three blocks parted by hairlines. The grid: a small coloured icon and in words
+    // whether it is there, the power under it. The battery: its charge large and a slim bar filled to it, what flows
+    // under it. The house: its load. Parts 1-3 grid, 4-7 battery, 8-10 house, 11-12 hairlines.
+    for(unsigned k=13;k<36;++k)hide_part(w,k);
+    const lv_font_t *small_icon=mini_icon_font?mini_icon_font:icon_font;int sicon=lv_font_get_line_height(small_icon);
+    const int pad=large?20:8,col=width/3,line=theme::hex(theme::LINE);
+    for(int k=0;k<2;++k)part_box(w,11+k,col*(k+1),large?8:4,1,height-(large?16:8),0,line,LV_OPA_COVER,0,0);
+    int block=value_h+title_h,y=std::max(0,(height-block)/2);
+    // Grid.
+    const int8_t online=e.flow_online;
+    uint32_t gc=online==0?theme::ha::RED:online==1||importing?theme::ha::GREEN:theme::ha::GREY;
+    auto *gi=text_part(w,1,small_icon,pad,y+(value_h-sicon)/2,sicon,LV_TEXT_ALIGN_LEFT,"\U000F0D3E");set_text_colour(gi,theme::foreground(gc));
+    std::string gw=online==0?tr(txt::energy_off_grid):online==1?tr(txt::energy_on_grid):tr(txt::energy_grid);
+    auto *gv=text_part(w,2,value_font,pad+sicon+8,y,col-2*pad-sicon-8,LV_TEXT_ALIGN_LEFT,gw);set_text_colour(gv,online==0?theme::foreground(theme::ha::RED):ink);
+    std::string gcap=std::isfinite(grid)?power_text(std::fabs(grid))+(importing?std::string(" · ")+tr(txt::energy_import):exporting?std::string(" · ")+tr(txt::energy_export):""):"";
+    auto *gcp=text_part(w,3,title_font,pad+sicon+8,y+value_h,col-2*pad-sicon-8,LV_TEXT_ALIGN_LEFT,gcap);set_text_colour(gcp,muted);
+    // Battery.
+    int bx=col+pad,bw=col-2*pad,bar=large?8:4;
+    uint32_t bc=charging?theme::ha::CHARGING:std::isfinite(soc)?(soc<=20?theme::ha::RED:soc<=40?theme::ha::ORANGE:theme::ha::GREEN):theme::ha::GREY;
+    int by=std::max(0,(height-(value_h+bar+6+title_h))/2);
+    auto *bv=text_part(w,4,value_font,bx,by,bw,LV_TEXT_ALIGN_LEFT,std::isfinite(soc)?std::string(tr(txt::energy_battery))+" "+screen_text::percent(int(std::lround(soc))):tr(txt::energy_battery));set_text_colour(bv,ink);
+    part_box(w,5,bx,by+value_h+3,bw,bar,bar/2,theme::hex(theme::TRACK),LV_OPA_COVER,0,0);
+    int fw=std::isfinite(soc)?std::max(bar,int(bw*std::clamp(soc,0.0f,100.0f)/100)):0;
+    if(fw>0)part_box(w,6,bx,by+value_h+3,fw,bar,bar/2,theme::foreground(bc),LV_OPA_COVER,0,0);else hide_part(w,6);
+    std::string bcap=charging?std::string(tr(txt::energy_charging))+" "+power_text(bat):discharging?std::string(tr(txt::energy_discharging))+" "+power_text(-bat):tr(txt::energy_idle);
+    auto *bcp=text_part(w,7,title_font,bx,by+value_h+bar+6,bw,LV_TEXT_ALIGN_LEFT,bcap);set_text_colour(bcp,muted);
+    // House.
+    int hx=2*col+pad;
+    auto *hi=text_part(w,8,small_icon,hx,y+(value_h-sicon)/2,sicon,LV_TEXT_ALIGN_LEFT,"\U000F02DC");set_text_colour(hi,theme::foreground(theme::ha::PURPLE));
+    auto *hv=text_part(w,9,value_font,hx+sicon+8,y,col-2*pad-sicon-8,LV_TEXT_ALIGN_LEFT,power_text(load));set_text_colour(hv,ink);
+    auto *hc=text_part(w,10,title_font,hx+sicon+8,y+value_h,col-2*pad-sicon-8,LV_TEXT_ALIGN_LEFT,t.name.empty()?tr(txt::energy_home):t.name);set_text_colour(hc,muted);
     return;
   }
   // The diagram: the inverter in the middle, the grid at the left, the house at the right, the sun above, the battery
@@ -3533,6 +3490,59 @@ inline void render_full(Widgets &w,const Tile &t,bool custom,bool clock,bool sun
 }
 // One card: name, status, icon, layout and palette. Everything reads the model; nothing is created
 // unless the card's custom parts or controls change kind.
+// ---- The weather and home card (SDS fork, 2026-12-05) ----
+// One wide card instead of separate tiles: the weather now with the station's outdoor temperature, the temperature and
+// humidity indoors, the CO2 with a coloured word, and the next two days. Hairlines part the four blocks. Parts: 0 icon,
+// 1 outdoor °, 2 condition, 3 indoor label, 4 indoor °, 5 humidity, 6 CO2 label, 7 CO2 value, 8 CO2 word, 9 CO2 dot,
+// 10-15 two days (name, icon, temperatures), 16-18 the hairlines.
+inline void render_home(Widgets &w,const Tile &t,bool large,int width,int height) {
+  begin_extra(w,"home",width,height);
+  const auto &e=t.extra();
+  const lv_font_t *label_font=lv_obj_get_style_text_font(w.title,LV_PART_MAIN);
+  const lv_font_t *big=watch_value_font?watch_value_font:w.value_font,*text=w.value_font,*day_icon=mini_icon_font?mini_icon_font:w.icon_font;
+  const int label_h=lv_font_get_line_height(label_font),big_h=lv_font_get_line_height(big),text_h=lv_font_get_line_height(text);
+  const int icon_h=lv_font_get_line_height(w.icon_font),day_icon_h=lv_font_get_line_height(day_icon),gap=large?20:8;
+  const int c1=width*30/100,c2=width*21/100,c3=width*21/100,c4=width-c1-c2-c3;
+  const int x2=c1,x3=c1+c2,x4=c1+c2+c3;
+  const uint32_t ink=ink_colour(w),muted=theme::hex(theme::MUTED),line=theme::hex(theme::LINE);
+  for(int k=0;k<3;++k)part_box(w,16+k,(k==0?x2:k==1?x3:x4)-1,large?8:4,1,height-(large?16:8),0,line,LV_OPA_COVER,0,0);
+  auto degrees=[](float v){char b[16];if(!std::isfinite(v))return std::string("—");snprintf(b,sizeof(b),"%.1f°",v);return screen_text::localize(b);};
+  // 1: the weather now; the station's outdoor temperature when there is one, else the forecast's.
+  float out=std::isfinite(e.home_out)?e.home_out:t.current;
+  int block=std::max(icon_h,big_h)+2+text_h,y=std::max(0,(height-block)/2);
+  auto *icon=weather_part(w,0,w.icon_font,0,y+(std::max(icon_h,big_h)-icon_h)/2,icon_h+4,LV_TEXT_ALIGN_LEFT,t.state,t.available());
+  if(lv_obj_check_type(icon,&lv_label_class))lv_obj_set_width(icon,icon_h+4);
+  auto *o=text_part(w,1,big,icon_h+gap/2+4,y+(std::max(icon_h,big_h)-big_h)/2,c1-icon_h-gap,LV_TEXT_ALIGN_LEFT,degrees(out));set_text_colour(o,ink);
+  auto *cond=text_part(w,2,text,0,y+std::max(icon_h,big_h)+2,c1-gap,LV_TEXT_ALIGN_LEFT,weather_text(t.state));set_text_colour(cond,muted);
+  if(lv_label_get_long_mode(cond)!=LV_LABEL_LONG_DOT)lv_label_set_long_mode(cond,LV_LABEL_LONG_DOT);
+  // 2: indoors.
+  int col=label_h+2+big_h+2+text_h,cy=std::max(0,(height-col)/2);
+  auto *il=text_part(w,3,label_font,x2+gap,cy,c2-2*gap,LV_TEXT_ALIGN_LEFT,tr(txt::home_indoor));set_text_colour(il,muted);
+  auto *iv=text_part(w,4,big,x2+gap,cy+label_h+2,c2-2*gap,LV_TEXT_ALIGN_LEFT,degrees(e.home_in));set_text_colour(iv,ink);
+  if(std::isfinite(e.home_hum)){auto *h=text_part(w,5,text,x2+gap,cy+label_h+2+big_h+2,c2-2*gap,LV_TEXT_ALIGN_LEFT,fill(txt::home_humidity,"n",int(std::lround(e.home_hum))));set_text_colour(h,muted);}
+  else hide_part(w,5);
+  // 3: CO2, its word and dot green below 800 ppm, amber below 1200, red above.
+  auto *cl=text_part(w,6,label_font,x3+gap,cy,c3-2*gap,LV_TEXT_ALIGN_LEFT,"CO2");set_text_colour(cl,muted);
+  if(std::isfinite(e.home_co2)){
+    uint32_t tone=e.home_co2<800?theme::ha::GREEN:e.home_co2<1200?theme::ha::ORANGE:theme::ha::RED;
+    char b[16];snprintf(b,sizeof(b),"%.0f",e.home_co2);
+    auto *cv=text_part(w,7,big,x3+gap,cy+label_h+2,c3-2*gap,LV_TEXT_ALIGN_LEFT,screen_text::localize(b));set_text_colour(cv,ink);
+    int dot=std::max(8,text_h/2);
+    part_box(w,9,x3+gap,cy+label_h+2+big_h+2+(text_h-dot)/2,dot,dot,dot/2,theme::foreground(tone),LV_OPA_COVER,0,0);
+    auto *cw=text_part(w,8,text,x3+gap+dot+6,cy+label_h+2+big_h+2,c3-2*gap-dot-6,LV_TEXT_ALIGN_LEFT,
+                       tr(e.home_co2<800?txt::home_co2_good:e.home_co2<1200?txt::home_co2_stuffy:txt::home_co2_bad));
+    set_text_colour(cw,theme::foreground(tone));
+  }else{text_part(w,7,big,x3+gap,cy+label_h+2,c3-2*gap,LV_TEXT_ALIGN_LEFT,"—");hide_part(w,8);hide_part(w,9);}
+  // 4: the next two days.
+  int dw=(c4-gap)/2,rows=label_h+day_icon_h+text_h,top=std::max(0,(height-rows)/2);
+  for(unsigned k=0;k<2;++k){
+    static const Forecast none;bool has=k+1<e.forecast.size();const auto &f=has?e.forecast[k+1]:none;int x=x4+gap+k*dw;
+    char temps[24];if(has&&std::isfinite(f.high))snprintf(temps,sizeof(temps),std::isfinite(f.low)?"%.0f° / %.0f°":"%.0f°",f.high,f.low);else temps[0]=0;
+    auto *d=text_part(w,10+k*3,label_font,x,top,dw,LV_TEXT_ALIGN_CENTER,has?f.day:"");set_text_colour(d,muted);
+    if(has)weather_part(w,11+k*3,day_icon,x,top+label_h,dw,LV_TEXT_ALIGN_CENTER,f.condition);else hide_part(w,11+k*3);
+    auto *tp=text_part(w,12+k*3,text,x,top+label_h+day_icon_h,dw,LV_TEXT_ALIGN_CENTER,temps);set_text_colour(tp,ink);
+  }
+}
 // A two-key switch (SDS fork): the card split in two keys like a double wall switch, the tile's own entity left and its
 // pair right; a key that is on is filled with the accent. Parts: 0-1 the keys, 2-3 the names, 4-5 the states.
 inline void render_split(Widgets &w,const Tile &t,bool large,int width,int height) {
@@ -3547,13 +3557,14 @@ inline void render_split(Widgets &w,const Tile &t,bool large,int width,int heigh
   const std::string *names[2]={&left_name,&right_name};
   for(int k=0;k<2;++k){
     int x=k?half+gap:0;
-    part_box(w,k,x,0,half,height,radius,on[k]?theme::hex(theme::ACCENT):theme::hex(theme::TRACK),LV_OPA_COVER,0,0);
-    uint32_t ink=on[k]?theme::hex(theme::ON_ACCENT):theme::hex(theme::INK);
+    // On: the amber tint a light's icon circle has, the word in the amber of its icon; off: the grey track.
+    part_box(w,k,x,0,half,height,radius,on[k]?theme::tint(theme::ha::AMBER,large?60:70):theme::hex(theme::TRACK),LV_OPA_COVER,0,0);
+    uint32_t ink=theme::hex(theme::INK);
     int y=height-pad-name_h-state_h;
     auto *n=text_part(w,2+k,name_font,x+pad,y,half-2*pad,LV_TEXT_ALIGN_LEFT,*names[k]);set_text_colour(n,ink);
     std::string word=dead[k]?tr(txt::ha_unavailable):on[k]?tr(txt::ha_on):tr(txt::ha_off);
     auto *s=text_part(w,4+k,state_font,x+pad,y+name_h,half-2*pad,LV_TEXT_ALIGN_LEFT,word);
-    set_text_colour(s,on[k]?theme::hex(theme::ON_ACCENT):theme::hex(theme::MUTED));
+    set_text_colour(s,on[k]?theme::icon(theme::ha::AMBER):theme::hex(theme::MUTED));
   }
 }
 inline void render_slot(size_t slot) {

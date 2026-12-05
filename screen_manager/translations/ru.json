@@ -420,7 +420,8 @@
       "export": "в сеть",
       "to_full": "{time} до полного",
       "to_empty": "{time} осталось",
-      "off_grid": "Без сети"
+      "off_grid": "Сети нет",
+      "on_grid": "Сеть есть"
     },
     "home": {
       "indoor": "Дома",

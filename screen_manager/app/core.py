@@ -53,7 +53,7 @@ BIG_BOARDS = frozenset({'guition', 'panel7', 'panel10'})
 # Boards whose orientation is fixed in the profile (a portrait matrix turned by LVGL): no Rotation setting.
 FIXED_ROTATION_BOARDS = frozenset({'panel10'})
 # Firmware shipped with this app release; screens below it get an update offer.
-FIRMWARE_VERSION = '0.2.180'
+FIRMWARE_VERSION = '0.2.181'
 # SDS fork: the page grid of the board (GRIDS), twelve tiles a page on the 10-inch panel.
 GRID_MIN_FIRMWARE = (0, 2, 178)
 # The Auto standby switch a screen offers Home Assistant automations.
@@ -674,7 +674,7 @@ def tile_options(data, current=None):
     energy = dict(options.get('energy') or {})
     if isinstance(data.get('energy'), dict):
         energy.update(data['energy'])
-    for key in (*ENERGY_ROLES, 'capacity', 'flip', 'flip_grid'):
+    for key in (*ENERGY_ROLES, 'capacity', 'flip', 'flip_grid', 'online'):
         if data.get(key) not in (None, ''):
             energy[key] = data[key]
     if energy:
@@ -985,7 +985,7 @@ def validate_energy_options(options):
         clean[key] = int(number) if number == int(number) else round(number, 3)
     if 'energy' in clean:
         energy = clean['energy']
-        if not isinstance(energy, dict) or set(energy) - {*ENERGY_ROLES, 'capacity', 'flip', 'flip_grid'}:
+        if not isinstance(energy, dict) or set(energy) - {*ENERGY_ROLES, 'capacity', 'flip', 'flip_grid', 'online'}:
             raise ValueError(t('addon.errors.layout.invalid_setting', setting='energy'))
         kept = {}
         for role in ENERGY_ROLES:
@@ -995,6 +995,12 @@ def validate_energy_options(options):
             if not isinstance(value, str) or not entity_id(value) or value.split('.')[0] not in ('sensor', 'number', 'input_number'):
                 raise ValueError(t('addon.errors.layout.invalid_setting', setting=role))
             kept[role] = value
+        # SDS fork: whether the grid is there, a binary sensor (on: grid connected), for the compact row's words.
+        online = energy.get('online')
+        if online not in (None, ''):
+            if not isinstance(online, str) or not entity_id(online) or online.split('.')[0] not in ('binary_sensor', 'switch', 'input_boolean'):
+                raise ValueError(t('addon.errors.layout.invalid_setting', setting='online'))
+            kept['online'] = online
         capacity = energy.get('capacity')
         if capacity not in (None, ''):
             try:
@@ -1360,7 +1366,7 @@ def energy_related(tile):
     if tile.get('options', {}).get('display') not in ('battery', 'energy'):
         return ()
     energy = tile.get('options', {}).get('energy') or {}
-    return tuple(energy[role] for role in ENERGY_ROLES if isinstance(energy.get(role), str))
+    return tuple(energy[role] for role in (*ENERGY_ROLES, 'online') if isinstance(energy.get(role), str))
 
 def energy_number(states, entity):
     """A companion's state as a float, NaN when it has none; a kW sensor comes back in W."""
@@ -1405,6 +1411,9 @@ def energy_extras(tile, states):
         hours = share / 100 * capacity * 1000 / abs(bat)
         if hours < 24 * 30:
             e['m'] = int(round(hours * 60))
+    online = states.get(energy.get('online') or '', {}).get('state')
+    if online in ('on', 'off'):
+        e['o'] = 1 if online == 'on' else 0
     return {'e': e} if e else {}
 
 def extras(tile, states, *args, **kwargs):

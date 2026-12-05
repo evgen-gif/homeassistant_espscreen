@@ -420,7 +420,8 @@
       "export": "to grid",
       "to_full": "{time} to full",
       "to_empty": "{time} left",
-      "off_grid": "Off grid"
+      "off_grid": "Off grid",
+      "on_grid": "Grid on"
     },
     "home": {
       "indoor": "Indoors",
