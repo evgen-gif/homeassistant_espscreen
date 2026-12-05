@@ -1,3 +1,9 @@
+## 0.2.194 (firmware 0.2.180)
+
+The SDS fork: the weather and home card.
+
+- **Weather and home on one card.** A wide weather tile with the display **Weather and home** shows the weather now with a weather station's outdoor temperature, the temperature and humidity indoors, the CO₂ with a coloured word (fresh below 800 ppm, stuffy below 1200, air the room above), and the next two days, parted by hairlines. Name the station's sensors in the tile's `home` option (`outdoor`, `indoor`, `humidity`, `co2`); `esp_screens_add_tile` takes them flat. Needs firmware 0.2.180.
+
 ## 0.2.193 (firmware 0.2.179)
 
 The SDS fork: a two-key switch, and standby from half a minute.

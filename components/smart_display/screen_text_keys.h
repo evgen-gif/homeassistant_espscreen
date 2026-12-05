@@ -295,6 +295,12 @@ constexpr uint16_t energy_export = 330;
 constexpr uint16_t energy_to_full = 331;
 constexpr uint16_t energy_to_empty = 332;
 constexpr uint16_t energy_off_grid = 333;
+constexpr uint16_t home_indoor = 334;
+constexpr uint16_t home_outdoor = 335;
+constexpr uint16_t home_humidity = 336;
+constexpr uint16_t home_co2_good = 337;
+constexpr uint16_t home_co2_stuffy = 338;
+constexpr uint16_t home_co2_bad = 339;
 constexpr uint16_t date_weekdays = 18;
 constexpr uint16_t date_weekdays_count = 7;
 constexpr uint16_t date_weekdays_short = 25;
@@ -306,6 +312,6 @@ constexpr uint16_t date_months_count = 12;
 constexpr uint16_t date_months_short = 51;
 constexpr uint16_t date_months_short_count = 12;
 }  // namespace txt
-constexpr uint16_t KEY_COUNT = 334;
-constexpr uint32_t KEYS_HASH = 0xE0F38C55u;
+constexpr uint16_t KEY_COUNT = 340;
+constexpr uint32_t KEYS_HASH = 0x0EC8B5BDu;
 }  // namespace screen_text

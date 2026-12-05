@@ -53,7 +53,7 @@ BIG_BOARDS = frozenset({'guition', 'panel7', 'panel10'})
 # Boards whose orientation is fixed in the profile (a portrait matrix turned by LVGL): no Rotation setting.
 FIXED_ROTATION_BOARDS = frozenset({'panel10'})
 # Firmware shipped with this app release; screens below it get an update offer.
-FIRMWARE_VERSION = '0.2.179'
+FIRMWARE_VERSION = '0.2.180'
 # SDS fork: the page grid of the board (GRIDS), twelve tiles a page on the 10-inch panel.
 GRID_MIN_FIRMWARE = (0, 2, 178)
 # The Auto standby switch a screen offers Home Assistant automations.
@@ -94,9 +94,13 @@ def backgrounds():
     return {name: {**item, 'label': t(f'addon.labels.backgrounds.{name}')} for name, item in TILE_BACKGROUNDS.items()}
 
 # Display modes per domain; everything else offers standard and watch (large value).
-DISPLAYS = {'weather': ('standard', 'watch', 'forecast', 'clock_weather'), 'sensor': ('standard', 'watch', 'graph', 'gauge', 'battery', 'energy'), 'screen': ('digital', 'analog'), 'sun': ('standard', 'watch', 'sunpath')}
+DISPLAYS = {'weather': ('standard', 'watch', 'forecast', 'clock_weather', 'home'), 'sensor': ('standard', 'watch', 'graph', 'gauge', 'battery', 'energy'), 'screen': ('digital', 'analog'), 'sun': ('standard', 'watch', 'sunpath')}
 # Displays that only work on a double-width card.
-WIDE_ONLY = ('forecast', 'clock_weather', 'sunpath', 'energy')
+WIDE_ONLY = ('forecast', 'clock_weather', 'sunpath', 'energy', 'home')
+# The weather and home card (SDS fork, firmware 0.2.180+): a weather tile's `home` option names a weather station's
+# sensors, drawn on one wide card with the weather and the next two days.
+HOME_ROLES = ('outdoor', 'indoor', 'humidity', 'co2')
+HOME_MIN_FIRMWARE = (0, 2, 180)
 # The energy cards (SDS fork, 2026-09-21). A gauge takes a range and two zones as tile options (min, max, warn, alarm);
 # a battery and the power flow read companion entities named in the `energy` option: the battery's power, the grid's,
 # the solar power and the state of charge, plus the battery's capacity in kWh for the time it has left. Powers travel
@@ -532,6 +536,8 @@ def repeated_page_tiles(tiles):
 
 def min_firmware(layout):
     """Oldest firmware that still accepts this layout; None when any version works."""
+    if any(t.get('options', {}).get('display') == 'home' for t in layout['tiles']):
+        return HOME_MIN_FIRMWARE
     if any(t.get('options', {}).get('pair') for t in layout['tiles']):
         return PAIR_MIN_FIRMWARE
     if repeated_page_tiles(layout['tiles']):
@@ -673,6 +679,15 @@ def tile_options(data, current=None):
             energy[key] = data[key]
     if energy:
         options['energy'] = energy
+    # The weather and home card (SDS fork): `home` as a dict, or its roles flat (outdoor, indoor, humidity, co2).
+    home = dict(options.get('home') or {})
+    if isinstance(data.get('home'), dict):
+        home.update(data['home'])
+    for key in HOME_ROLES:
+        if data.get(key) not in (None, ''):
+            home[key] = str(data[key]).strip()
+    if home:
+        options['home'] = home
     # Perform action (app 0.2.67): `action` names Home Assistant's action and `data` its fields; the tap follows.
     if data.get('action') not in (None, ''):
         options['action'] = {'action': str(data['action']).strip(), **({'data': data['data']} if isinstance(data.get('data'), dict) and data['data'] else {})}
@@ -1030,9 +1045,15 @@ def _validate_layout(data, stored=False):
                 continue
         if 'options' in tile:
             options = tile['options']
-            if not isinstance(options, dict) or set(options) - {'tap', 'display', 'inline', 'history_hours', 'background', 'size', 'icon', 'controls', 'action', 'energy', 'pair', 'pair_name', *ENERGY_NUMBERS}:
+            if not isinstance(options, dict) or set(options) - {'tap', 'display', 'inline', 'history_hours', 'background', 'size', 'icon', 'controls', 'action', 'energy', 'pair', 'pair_name', 'home', *ENERGY_NUMBERS}:
                 raise ValueError(t('addon.errors.layout.unknown_settings'))
             options = validate_energy_options(options)
+            # The weather and home card (SDS fork): sensors by role, on a weather tile.
+            if 'home' in options:
+                home = options['home']
+                if (not isinstance(home, dict) or set(home) - set(HOME_ROLES) or tile['entity'].split('.')[0] != 'weather'
+                        or any(not entity_id(v) or v.split('.')[0] != 'sensor' for v in home.values())):
+                    raise ValueError(t('addon.errors.layout.invalid_setting', setting='home'))
             # A two-key switch (SDS fork): the pair is another light or switch, on a single card of one.
             if 'pair' in options or 'pair_name' in options:
                 pair = options.get('pair')
@@ -1389,6 +1410,18 @@ def energy_extras(tile, states):
 def extras(tile, states, *args, **kwargs):
     """_extras plus a two-key switch's pair (SDS fork): {"pr": {"e": entity, "s": state, "n": name}}."""
     result = _extras(tile, states, *args, **kwargs)
+    home = tile.get('options', {}).get('home') or {}
+    if home and tile.get('options', {}).get('display') == 'home':
+        values = {}
+        for role, key in (('outdoor', 'o'), ('indoor', 'i'), ('humidity', 'h'), ('co2', 'c')):
+            try:
+                value = float(states.get(home.get(role) or '', {}).get('state'))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value):
+                values[key] = round(value, 1)
+        if values:
+            result = {**(result or {}), 'hm': values}
     pair = tile.get('options', {}).get('pair')
     if pair:
         state = states.get(pair, {})
