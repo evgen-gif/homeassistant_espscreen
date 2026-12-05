@@ -14,7 +14,7 @@
 # fonts/materialdesignicons-webfont.ttf (Apache 2.0, github.com/Templarian/MaterialDesign-Webfont).
 ############################################################
 substitutions:
-  SCREEN_FIRMWARE_VERSION: "0.2.187"
+  SCREEN_FIRMWARE_VERSION: "0.2.188"
   DASHBOARD_INBOX_INTERNAL: "false"
   CALIBRATION_ON_BOOT: "false"                     # a bench build: start on the touch test page
   ROOM_NAME: ""                                    # top left until ESP Screens sends the screen name
@@ -1449,6 +1449,29 @@ lvgl:
   # is filled by the alert_show script. Fixed positions, no layout engine.
   top_layer:
     widgets:
+      # Home (SDS fork, 0.2.202): over every page, card and settings page, a big key with the house that takes the
+      # screen back to page 1. On the top layer, so an open card cannot cover it; under an alert (next).
+      - button:
+          id: btn_home
+          x: ${ (HEADER_INSET | int) - 14 }
+          y: ${ (HEADER_Y | int) - 16 }
+          width: 72
+          height: 64
+          bg_opa: TRANSP
+          shadow_opa: TRANSP
+          border_width: 0
+          radius: 16
+          pressed:
+            bg_opa: 20%
+          on_press:
+            - script.execute: go_home
+          widgets:
+            - label:
+                id: lbl_home
+                align: CENTER
+                text: "\U000F02DC"
+                styles: style_room
+                text_font: materialdesign_icons_mini
       - obj:
           id: alert_overlay
           x: 0
@@ -1569,18 +1592,7 @@ lvgl:
             width: 2
             height: 2
             options: ["-"]
-        # Home (SDS fork, 0.2.200): a house before the name; it and the name take every page, card and settings page
-        # back to page 1.
-        - label:
-            id: lbl_home
-            x: ${HEADER_INSET}
-            y: ${HEADER_Y}
-            text: "\U000F02DC"
-            styles: style_room
-            text_font: materialdesign_icons_mini
-            ext_click_area: 24
-            on_click:
-              - script.execute: go_home
+        # Home (SDS fork): the house before the name is a key on the top layer (below); the name takes page 1 too.
         - label:
             id: lbl_room
             x: ${ (HEADER_INSET | int) + 44 }
@@ -1588,7 +1600,7 @@ lvgl:
             text: "${ROOM_NAME}"
             styles: style_room
             ext_click_area: 16
-            on_click:
+            on_press:
               - script.execute: go_home
 
         # Enables LVGL's line widget for the runtime clock hands and sparklines.
