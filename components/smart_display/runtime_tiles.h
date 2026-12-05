@@ -2597,7 +2597,7 @@ inline lv_obj_t *weather_part(Widgets &w,unsigned i,const lv_font_t *font,int x,
 inline lv_obj_t *weather_part_sized(Widgets &w,unsigned i,const lv_font_t *font,int x,int y,int width,int height,lv_text_align_t align,const std::string &condition,bool available=true) {
   const lv_image_dsc_t *dsc=available && weather_image?weather_image(condition):nullptr;
   if(dsc)return part_image(w,i,dsc,x,y,width,height);
-  return part_label(w,i,font,x,y+std::max(0,(height-lv_font_get_line_height(font))/2),width,align,available?weather_icon(condition):"\U000F0595");
+  return part_label(w,i,font,x,y+std::max(0,int(height-lv_font_get_line_height(font))/2),width,align,available?weather_icon(condition):"\U000F0595");
 }
 // Points are relative to (x,y): the line object then covers only its own rectangle.
 inline lv_obj_t *part_line(Widgets &w,unsigned i,lv_point_precise_t *points,unsigned count,int width,int x=0,int y=0) {
