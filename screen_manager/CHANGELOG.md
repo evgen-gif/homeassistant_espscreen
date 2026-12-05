@@ -1,3 +1,9 @@
+## 0.2.199 (firmware 0.2.185)
+
+The SDS fork: the fork's cards keep their colours.
+
+- **Two-key switch, power row, gauge, battery, weather and home.** A palette change of the card no longer repaints their parts in the muted grey: a lit key and the battery bar turned dark grey now and then, until the next render.
+
 ## 0.2.198 (firmware 0.2.184)
 
 The SDS fork: the two-key switch shows its lamps.

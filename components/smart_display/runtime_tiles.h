@@ -3800,7 +3800,11 @@ inline void render_slot(size_t slot) {
   if(w.extra_mode!="sunpath")w.fill_color=color;
   // The media tile (firmware 0.2.64+) paints its own parts on every render: keys, the bar and the cover's placeholder
   // in the media colours, not the card's.
-  for(unsigned i=0;i<w.parts.size() && w.extra_mode!="media";++i){
+  // The SDS fork's cards (energy, gauge, battery, weather and home, two-key switch) paint every part themselves on each
+  // render too: repainted here, a lit key and the battery bar turned the muted grey until the next render.
+  const bool own_colours=w.extra_mode=="media"||w.extra_mode=="split"||w.extra_mode=="home"||w.extra_mode=="flowrow"||
+                         w.extra_mode=="flow"||w.extra_mode=="gauge"||w.extra_mode=="battery";
+  for(unsigned i=0;i<w.parts.size() && !own_colours;++i){
     auto *p=w.parts[i];if(!p || lv_obj_check_type(p,&lv_image_class))continue;
     bool muted=w.extra_mode=="forecast" ? i>=2 && i%3==2 : w.extra_mode=="clockcast" ? (i>=2 && i<30 && i%3==2) || i==31 : w.extra_mode=="sunpath" ? i>=1 : w.extra_mode=="calendar" ? i==15||i==17 : i==16;
     if(lv_obj_check_type(p,&lv_label_class))set_color(p,LV_STYLE_TEXT_COLOR,muted?value_color:title_color);
