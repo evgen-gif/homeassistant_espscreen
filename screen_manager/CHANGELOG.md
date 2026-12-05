@@ -1,3 +1,9 @@
+## 0.2.203 (firmware 0.2.189)
+
+The SDS fork: the station on the power page.
+
+- **Energy.** The drawing in the style of the inverter apps (white tiles, the inverter in a blue frame, elbow lines with running dots, a faint house) is now the full power page; the double-width card on a page of tiles is the compact row again (the grid in words, the battery's bar, the house).
+
 ## 0.2.202 (firmware 0.2.188)
 
 The SDS fork: a home key that always answers.
