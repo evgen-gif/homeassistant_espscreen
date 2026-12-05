@@ -1,3 +1,9 @@
+## 0.2.204 (firmware 0.2.190)
+
+The SDS fork: the home key gives way to a card's back key.
+
+- **Home.** The house key is on the page again, under the cards, still 72 × 64: on the top layer it covered an open card's back key, and backing out of a card went all the way home.
+
 ## 0.2.203 (firmware 0.2.189)
 
 The SDS fork: the station on the power page.

@@ -53,7 +53,7 @@ BIG_BOARDS = frozenset({'guition', 'panel7', 'panel10'})
 # Boards whose orientation is fixed in the profile (a portrait matrix turned by LVGL): no Rotation setting.
 FIXED_ROTATION_BOARDS = frozenset({'panel10'})
 # Firmware shipped with this app release; screens below it get an update offer.
-FIRMWARE_VERSION = '0.2.189'
+FIRMWARE_VERSION = '0.2.190'
 # SDS fork: the page grid of the board (GRIDS), twelve tiles a page on the 10-inch panel.
 GRID_MIN_FIRMWARE = (0, 2, 178)
 # The Auto standby switch a screen offers Home Assistant automations.
