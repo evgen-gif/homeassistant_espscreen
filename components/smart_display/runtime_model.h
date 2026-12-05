@@ -146,6 +146,8 @@ struct Extra {
   // -1 when unknown.
   float flow_grid = NAN, flow_bat = NAN, flow_pv = NAN, flow_soc = NAN;
   int32_t flow_minutes = -1;
+  // SDS fork: the grid is there (1), gone (0) or unknown (-1), from the energy card's `online` binary sensor.
+  int8_t flow_online = -1;
   // A tap that performs a Home Assistant action of the tile's own choosing (firmware 0.2.58+): the action, its data as
   // text, and the values Home Assistant renders itself (numbers, lists, true or false) as templates.
   std::string action;
