@@ -1569,12 +1569,27 @@ lvgl:
             width: 2
             height: 2
             options: ["-"]
+        # Home (SDS fork, 0.2.200): a house before the name; it and the name take every page, card and settings page
+        # back to page 1.
+        - label:
+            id: lbl_home
+            x: ${HEADER_INSET}
+            y: ${HEADER_Y}
+            text: "\U000F02DC"
+            styles: style_room
+            text_font: materialdesign_icons_mini
+            ext_click_area: 24
+            on_click:
+              - script.execute: go_home
         - label:
             id: lbl_room
-            x: ${HEADER_INSET}
+            x: ${ (HEADER_INSET | int) + 44 }
             y: ${HEADER_Y}
             text: "${ROOM_NAME}"
             styles: style_room
+            ext_click_area: 16
+            on_click:
+              - script.execute: go_home
 
         # Enables LVGL's line widget for the runtime clock hands and sparklines.
         - line:

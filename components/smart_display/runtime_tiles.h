@@ -2593,6 +2593,12 @@ inline lv_obj_t *weather_part(Widgets &w,unsigned i,const lv_font_t *font,int x,
   if(dsc)return part_image(w,i,dsc,x,y,width,lv_font_get_line_height(font));
   return part_label(w,i,font,x,y,width,align,available?weather_icon(condition):"\U000F0595");
 }
+// The same at a height of its own (SDS fork): the board's weather pictures scale to it; a glyph keeps the font's size.
+inline lv_obj_t *weather_part_sized(Widgets &w,unsigned i,const lv_font_t *font,int x,int y,int width,int height,lv_text_align_t align,const std::string &condition,bool available=true) {
+  const lv_image_dsc_t *dsc=available && weather_image?weather_image(condition):nullptr;
+  if(dsc)return part_image(w,i,dsc,x,y,width,height);
+  return part_label(w,i,font,x,y+std::max(0,(height-lv_font_get_line_height(font))/2),width,align,available?weather_icon(condition):"\U000F0595");
+}
 // Points are relative to (x,y): the line object then covers only its own rectangle.
 inline lv_obj_t *part_line(Widgets &w,unsigned i,lv_point_precise_t *points,unsigned count,int width,int x=0,int y=0) {
   auto *&p=w.parts[i];
@@ -3567,11 +3573,12 @@ inline void render_home(Widgets &w,const Tile &t,bool large,int width,int height
   auto degrees=[](float v){char b[16];if(!std::isfinite(v))return std::string("—");snprintf(b,sizeof(b),"%.1f°",v);return screen_text::localize(b);};
   // 1: the weather now; the station's outdoor temperature when there is one, else the forecast's.
   float out=std::isfinite(e.home_out)?e.home_out:t.current;
-  int block=std::max(icon_h,big_h)+2+text_h,y=std::max(0,(height-block)/2);
-  auto *icon=weather_part(w,0,w.icon_font,0,y+(std::max(icon_h,big_h)-icon_h)/2,icon_h+4,LV_TEXT_ALIGN_LEFT,t.state,t.available());
-  if(lv_obj_check_type(icon,&lv_label_class))lv_obj_set_width(icon,icon_h+4);
-  auto *o=text_part(w,1,big,icon_h+gap/2+4,y+(std::max(icon_h,big_h)-big_h)/2,c1-icon_h-gap,LV_TEXT_ALIGN_LEFT,degrees(out));set_text_colour(o,ink);
-  auto *cond=text_part(w,2,text,0,y+std::max(icon_h,big_h)+2,c1-gap,LV_TEXT_ALIGN_LEFT,weather_text(t.state));set_text_colour(cond,muted);
+  const int now_h=std::max(icon_h,big_h+(large?16:6));
+  int block=now_h+2+text_h,y=std::max(0,(height-block)/2);
+  auto *icon=weather_part_sized(w,0,w.icon_font,0,y,now_h+4,now_h,LV_TEXT_ALIGN_LEFT,t.state,t.available());
+  if(lv_obj_check_type(icon,&lv_label_class))lv_obj_set_width(icon,now_h+4);
+  auto *o=text_part(w,1,big,now_h+gap/2+4,y+(now_h-big_h)/2,c1-now_h-gap,LV_TEXT_ALIGN_LEFT,degrees(out));set_text_colour(o,ink);
+  auto *cond=text_part(w,2,text,0,y+now_h+2,c1-gap,LV_TEXT_ALIGN_LEFT,weather_text(t.state));set_text_colour(cond,muted);
   if(lv_label_get_long_mode(cond)!=LV_LABEL_LONG_DOT)lv_label_set_long_mode(cond,LV_LABEL_LONG_DOT);
   // 2: indoors.
   int col=label_h+2+big_h+2+text_h,cy=std::max(0,(height-col)/2);
@@ -3592,13 +3599,15 @@ inline void render_home(Widgets &w,const Tile &t,bool large,int width,int height
     set_text_colour(cw,theme::foreground(tone));
   }else{text_part(w,7,big,x3+gap,cy+label_h+2,c3-2*gap,LV_TEXT_ALIGN_LEFT,"—");hide_part(w,8);hide_part(w,9);}
   // 4: the next two days.
-  int dw=(c4-gap)/2,rows=label_h+day_icon_h+text_h,top=std::max(0,(height-rows)/2);
+  // The days' pictures as large as the card lets them be (they read as specks at the mini icons' size).
+  const int day_h=std::clamp(height-label_h-text_h-(large?16:6),day_icon_h,large?84:48);
+  int dw=(c4-gap)/2,rows=label_h+day_h+text_h,top=std::max(0,(height-rows)/2);
   for(unsigned k=0;k<2;++k){
     static const Forecast none;bool has=k+1<e.forecast.size();const auto &f=has?e.forecast[k+1]:none;int x=x4+gap+k*dw;
     char temps[24];if(has&&std::isfinite(f.high))snprintf(temps,sizeof(temps),std::isfinite(f.low)?"%.0f° / %.0f°":"%.0f°",f.high,f.low);else temps[0]=0;
     auto *d=text_part(w,10+k*3,label_font,x,top,dw,LV_TEXT_ALIGN_CENTER,has?f.day:"");set_text_colour(d,muted);
-    if(has)weather_part(w,11+k*3,day_icon,x,top+label_h,dw,LV_TEXT_ALIGN_CENTER,f.condition);else hide_part(w,11+k*3);
-    auto *tp=text_part(w,12+k*3,text,x,top+label_h+day_icon_h,dw,LV_TEXT_ALIGN_CENTER,temps);set_text_colour(tp,ink);
+    if(has)weather_part_sized(w,11+k*3,w.icon_font,x,top+label_h,dw,day_h,LV_TEXT_ALIGN_CENTER,f.condition);else hide_part(w,11+k*3);
+    auto *tp=text_part(w,12+k*3,text,x,top+label_h+day_h,dw,LV_TEXT_ALIGN_CENTER,temps);set_text_colour(tp,ink);
   }
 }
 // A two-key switch (SDS fork): the card split in two keys like a double wall switch, the tile's own entity left and its

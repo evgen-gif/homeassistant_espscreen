@@ -3,6 +3,8 @@
 The SDS fork: the power row as a station.
 
 - **Energy row.** Drawn as the inverter apps draw a station: the grid and the battery in white tiles at the left (the grid's words green when it is there, red when it is gone; the battery's glyph showing its level), the inverter in a blue frame in the middle, the house at the right, thin lines with dots stepping the way the power goes, and a faint house behind. No sun.
+- **Home.** A house before the screen's name in the top bar; it and the name take any page, card or settings page back to page 1.
+- **Weather and home card.** The weather pictures are as large as the card lets them be, now and for the two days.
 
 ## 0.2.199 (firmware 0.2.185)
 
