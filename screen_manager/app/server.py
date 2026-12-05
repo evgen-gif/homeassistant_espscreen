@@ -1113,6 +1113,8 @@ class Manager:
         from core import cover_related, energy_related, vacuum_related
         if tile['entity'].startswith('sensor.'):
             return energy_related(tile)
+        if tile['entity'].startswith('weather.'):
+            return tuple(v for v in (tile.get('options', {}).get('home') or {}).values() if isinstance(v, str))
         if tile['entity'].startswith('vacuum.'):
             return tuple(vacuum_related(tile['entity'], self.device_entries(tile['entity']), self.ha.states).values())
         if tile['entity'].startswith('cover.'):

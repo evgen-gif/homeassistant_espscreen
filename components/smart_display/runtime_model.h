@@ -155,6 +155,9 @@ struct Extra {
   // A two-key switch (SDS fork, 2026-12-05): the second half of the card switches another light or switch, as the two
   // keys of a double wall switch; its entity, its state and the name its half shows.
   std::string pair_entity, pair_state, pair_name;
+  // The "weather and home" card (SDS fork, 2026-12-05): a weather station's outdoor and indoor temperature, the indoor
+  // humidity in percent and the CO2 in ppm, NaN when the add-on sent none.
+  float home_out = NAN, home_in = NAN, home_hum = NAN, home_co2 = NAN;
   Choice *choice(char kind) { for (auto &c : choices) if (c.kind == kind) return &c; return nullptr; }
   bool empty() const {
     return hvac_modes.empty() && fan_modes.empty() && swing_modes.empty() && fan_mode.empty() && swing_mode.empty() &&
@@ -165,7 +168,7 @@ struct Extra {
            choices.empty() && room.empty() && !charging && std::isnan(tilt) && action.empty() && action_data.empty() &&
            action_templates.empty() && state_word.empty() && effect.empty() && option_rows.empty() && number_rows.empty() &&
            std::isnan(flow_grid) && std::isnan(flow_bat) && std::isnan(flow_pv) && std::isnan(flow_soc) && flow_minutes < 0 &&
-           pair_entity.empty();
+           pair_entity.empty() && std::isnan(home_out) && std::isnan(home_in) && std::isnan(home_hum) && std::isnan(home_co2);
   }
 };
 // The numbers of a clock text ("0:05:00", "07:45"), at most `max` of them, each after optional white space, up to the

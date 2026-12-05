@@ -421,6 +421,14 @@
       "to_full": "{time} to full",
       "to_empty": "{time} left",
       "off_grid": "Off grid"
+    },
+    "home": {
+      "indoor": "Indoors",
+      "outdoor": "Outdoors",
+      "humidity": "Humidity {n}%",
+      "co2_good": "Fresh air",
+      "co2_stuffy": "Stuffy",
+      "co2_bad": "Air the room"
     }
   },
   "addon": {
@@ -1254,7 +1262,8 @@
       "sunpath": "sun path",
       "gauge": "gauge",
       "battery": "battery",
-      "energy": "power flow"
+      "energy": "power flow",
+      "home": "Weather and home"
     },
     "sizes": {
       "single": "normal",
