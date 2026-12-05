@@ -1,3 +1,9 @@
+## 0.2.202 (firmware 0.2.188)
+
+The SDS fork: a home key that always answers.
+
+- **Home.** The house is a key of its own on the top layer, 72 × 64, above every page, card and settings page (an open card covered the old one), and it acts as the finger lands instead of after a clean tap.
+
 ## 0.2.201 (firmware 0.2.187)
 
 The SDS fork: weather pictures at any size.
