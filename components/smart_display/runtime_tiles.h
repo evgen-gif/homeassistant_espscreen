@@ -2340,7 +2340,9 @@ inline void event(lv_event_t *event) {
   if (code == LV_EVENT_SHORT_CLICKED && is_split(w, tile)) {
     lv_point_t at; lv_area_t area; lv_obj_get_coords(w.tile, &area);
     if (finger_at(at) && at.x > (area.x1 + area.x2) / 2) {
-      const auto &pair = tile.extra().pair_entity;
+      const std::string pair = tile.extra().pair_entity;
+      // The key lights at once, as the left one does (Tile::optimistic); Home Assistant's answer replaces it.
+      if (tile.extra_box.ptr) { auto &ps = tile.extra_box.ptr->pair_state; ps = ps == "on" ? "off" : "on"; refresh_tile(w.index); }
       action(pair.substr(0, pair.find('.')) + ".toggle", pair, "", "", false);
       return;
     }
@@ -3641,7 +3643,8 @@ inline void render_slot(size_t slot) {
   lv_obj_set_height(w.value,value_height);
   int content_w=content_width(w),content_h=content_height(w);
   lap(swipe_profile::LAYOUT);
-  w.busy_drawn = pending && !t.builtin();
+  // A two-key switch shows its new stand at once and has no veil: the grey wash over a lit key read as a grey key.
+  w.busy_drawn = pending && !t.builtin() && !(is_split(w,t) && fresh());
   set_busy(w,w.busy_drawn,large_tile);
   lap(swipe_profile::BUSY);
   for(auto *o:{w.title,w.value,w.circle,w.unit})set_hidden(o,custom);

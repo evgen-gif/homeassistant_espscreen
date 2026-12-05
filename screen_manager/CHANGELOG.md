@@ -1,3 +1,9 @@
+## 0.2.196 (firmware 0.2.182)
+
+The SDS fork: the two-key switch answers at once.
+
+- **Two-key switch.** Both keys light the moment they are tapped, and the grey veil a card shows while Home Assistant answers no longer lies over them: a lit key read as grey, and the veil could stay after switching off.
+
 ## 0.2.195 (firmware 0.2.181)
 
 The SDS fork: a compact energy row and clearer keys.
