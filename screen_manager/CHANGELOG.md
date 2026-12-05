@@ -1,3 +1,9 @@
+## 0.2.198 (firmware 0.2.184)
+
+The SDS fork: the two-key switch shows its lamps.
+
+- **Two-key switch.** Each key has the tile's icon (a ceiling light by default) in a circle at the top, amber when that key is on, as a light's card has it.
+
 ## 0.2.197 (firmware 0.2.183)
 
 The SDS fork: cards that do not flash grey.
