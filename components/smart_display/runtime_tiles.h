@@ -3576,6 +3576,14 @@ inline void render_split(Widgets &w,const Tile &t,bool large,int width,int heigh
     std::string word=dead[k]?tr(txt::ha_unavailable):on[k]?tr(txt::ha_on):tr(txt::ha_off);
     auto *s=text_part(w,4+k,state_font,x+pad,y+name_h,half-2*pad,LV_TEXT_ALIGN_LEFT,word);
     set_text_colour(s,on[k]?theme::icon(theme::ha::AMBER):theme::hex(theme::MUTED));
+    // The lamp in its circle at the top, as a light's card has it: amber when on (parts 6-7 circles, 8-9 icons).
+    const lv_font_t *ifont=w.icon_font;const int ih=lv_font_get_line_height(ifont);
+    const int circle=std::min(ih+(large?20:10),std::max(0,y-pad-4));
+    if(circle>=ih){
+      part_box(w,6+k,x+pad,pad,circle,circle,circle/2,on[k]?theme::tint(theme::ha::AMBER,large?35:40):theme::hex(theme::LINE),LV_OPA_COVER,0,0);
+      auto *ic=text_part(w,8+k,ifont,x+pad,pad+(circle-ih)/2,circle,LV_TEXT_ALIGN_CENTER,!t.icon.empty()?t.icon:has_icon_glyph(0xF0769)?std::string("\U000F0769"):std::string("\U000F0335"));
+      set_text_colour(ic,on[k]?theme::icon(theme::ha::AMBER):theme::hex(theme::MUTED));
+    }else{hide_part(w,6+k);hide_part(w,8+k);}
   }
 }
 inline void render_slot(size_t slot) {
