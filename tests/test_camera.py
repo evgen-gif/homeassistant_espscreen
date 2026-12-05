@@ -76,7 +76,7 @@ class Rules(unittest.TestCase):
                                                         'thumb': (int(subs['CAMERA_THUMB_W']), int(subs['CAMERA_THUMB_H']))})
 
     def test_the_firmware_and_the_app_speak_the_same_words(self):
-        self.assertIn('request.service = esphome::StringRef("esphome.screen_camera");', TILES)
+        self.assertIn('request.service = decltype(request.service)(esphome::StringRef("esphome.screen_camera"));', TILES)
         self.assertIn("event_type='esphome.screen_camera'", (ROOT / 'screen_manager/app/server.py').read_text())
         self.assertIn('if (op == "camera") {', TILES)
         self.assertIn('"camera", "image"})', (ROOT / 'components/smart_display/runtime_model.h').read_text())

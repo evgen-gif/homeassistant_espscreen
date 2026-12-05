@@ -1,3 +1,11 @@
+## 0.2.192 (firmware 0.2.178)
+
+The SDS fork: twelve tiles a page on the 10-inch panel, and the screens build with ESPHome 2026.11.
+
+- **A 4 × 3 page on the 10-inch panel (JC8012P4A1).** Four columns of three rows instead of two by three: a single card is a quarter of the row, a wide card still reaches across the whole row and a full card takes the page. The board profile builds with `-DSMART_DISPLAY_COLUMNS=4`; the CYD, the 4-inch Guition and the 7-inch panel keep two columns. The editor draws each screen's own grid, `esp_screens_add_tile` takes `column` 1 to 4 on it (`left` and `right` still mean the edges), and the screen's sensor reports the column as a number.
+- **Your tiles move with the grid.** When a 10-inch panel runs firmware 0.2.178 for the first time, its tiles keep their order and are packed anew on the wider page; back on older firmware they are packed on two columns again. While the screen restarts and its firmware is unknown, nothing moves.
+- **ESPHome 2026.11.** The service, key and value of the messages a screen sends Home Assistant became `ProgmemStringRef` there; the runtime builds them with the type each field has, so the firmware compiles with ESPHome 2026.11 and with the versions before it.
+
 ## 0.2.191 (firmware 0.2.177)
 
 The energy cards: a gauge, a battery and the power flow of a hybrid inverter, for any numeric sensor.

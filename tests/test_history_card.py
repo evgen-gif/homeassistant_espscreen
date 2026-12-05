@@ -374,7 +374,7 @@ class Firmware(unittest.TestCase):
     def test_the_screen_asks_with_an_event_and_takes_only_the_answer_it_waits_for(self):
         request = RUNTIME[RUNTIME.index('inline void history_request('):]
         request = request[:request.index('\n}\n')]
-        self.assertIn('request.service = esphome::StringRef("esphome.screen_history");', request)
+        self.assertIn('request.service = decltype(request.service)(esphome::StringRef("esphome.screen_history"));', request)
         self.assertIn('request.is_event = true;', request, 'an event needs no permission to call actions')
         self.assertIn('const std::string keys[] = {"inbox", "entity", "hours"}', request)
         receive = RUNTIME[RUNTIME.index('if (op == "history") {'):]

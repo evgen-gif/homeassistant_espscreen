@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// One page of the screen as the mockup draws it: the top bar and a 2 × 3 grid of cells.
+// One page of the screen as the mockup draws it: the top bar and a COLUMNS × ROWS grid of cells (2 × 3 on most screens).
 import { computed } from "vue";
 import { t } from "../i18n";
-import { cellsOf, pageOf, sizeOf, SLOTS_PER_PAGE, spanOf } from "../model/layout";
+import { cellsOf, COLUMNS, pageOf, ROWS, sizeOf, SLOTS_PER_PAGE, spanOf } from "../model/layout";
 import { isGuition, openBar, removePage, state } from "../store";
 import type { Tile } from "../types";
 import TileCard from "./TileCard.vue";
@@ -34,7 +34,7 @@ function pickCell(slot: number) {
         @click="openBar(0)" @keydown.enter.prevent="openBar(0)">
         <TopbarSvg />
       </div>
-      <div class="tiles">
+      <div class="tiles" :style="{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))`, '--grid-columns': COLUMNS, '--grid-rows': ROWS }">
         <template v-for="slot in cells" :key="slot">
           <TileCard v-if="bySlot.get(slot)" :tile="bySlot.get(slot)!.tile" :slot="slot" :placeholder="bySlot.get(slot)!.tile === moving" />
           <button v-else type="button" class="cell" :class="{ 'insert-here': state.insertAt === slot }" :data-slot="slot"

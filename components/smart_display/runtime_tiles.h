@@ -253,7 +253,25 @@ struct Widgets {
   lv_obj_t *veil{};
 };
 constexpr unsigned POINT_BUFFER = 128;
-inline std::array<Widgets, 10> widgets;
+// One set of widgets per slot of a page (ten in the profiles since the twenty-tile days; twelve on a 4 x 3 board).
+inline std::array<Widgets, (SLOTS_PER_PAGE > 10 ? SLOTS_PER_PAGE : 10)> widgets;
+// Where the columns go: the profiles place tile 1 and tile 2 as the two columns of a 2 x 3 page, and a row reaches
+// from the left edge of the first to the right edge of the second. A board with more columns (SDS fork, the 10-inch
+// panel: four) splits that row into COLUMNS cards with the same gap; with two the numbers are the profile's own.
+// Read once, before place_page moves the cards.
+struct GridColumns { int x0=0, gap=0, row=0, column=0; bool ready=false; };
+inline GridColumns grid_geometry;
+inline const GridColumns &grid_columns() {
+  auto &g=grid_geometry;
+  if(g.ready || !widgets[0].tile)return g;
+  g.x0=lv_obj_get_x(widgets[0].tile);
+  const int w0=widgets[0].base_width;
+  if(widgets[1].tile){g.gap=lv_obj_get_x(widgets[1].tile)-g.x0-w0;g.row=lv_obj_get_x(widgets[1].tile)-g.x0+w0;}
+  else{g.gap=0;g.row=2*w0;}
+  g.column=(g.row-static_cast<int>(COLUMNS-1)*g.gap)/static_cast<int>(COLUMNS);
+  g.ready=true;
+  return g;
+}
 // All icon fonts carry the same generated glyph set, so the first bound one answers for all.
 inline bool has_icon_glyph(uint32_t codepoint) {
   for (auto &w : widgets) if (w.icon_font) { lv_font_glyph_dsc_t dsc; return lv_font_get_glyph_dsc(w.icon_font, &dsc, codepoint, 0); }
@@ -833,13 +851,13 @@ inline void send_action(esphome::api::HomeassistantActionRequest &request, const
 inline void action(const std::string &service, const std::string &entity, const std::string &key="", const std::string &value="", bool watch=true) {
   if (!fresh() || !valid_entity(entity)) return;
   esphome::api::HomeassistantActionRequest request;
-  request.service = esphome::StringRef(service);
+  request.service = decltype(request.service)(esphome::StringRef(service));
   request.data.init(key.empty() ? 1 : 2);
   esphome::api::HomeassistantServiceMap entry;
-  entry.key = esphome::StringRef("entity_id");
-  entry.value = esphome::StringRef(entity);
+  entry.key = decltype(entry.key)(esphome::StringRef("entity_id"));
+  entry.value = decltype(entry.value)(esphome::StringRef(entity));
   request.data.push_back(entry);
-  if(!key.empty()) {esphome::api::HomeassistantServiceMap param;param.key=esphome::StringRef(key);param.value=esphome::StringRef(value);request.data.push_back(param);}
+  if(!key.empty()) {esphome::api::HomeassistantServiceMap param;param.key = decltype(param.key)(esphome::StringRef(key));param.value = decltype(param.value)(esphome::StringRef(value));request.data.push_back(param);}
   send_action(request, entity, watch);
   ESP_LOGI("runtime_action","Sent service=%s entity=%s",service.c_str(),entity.c_str());
 }
@@ -849,23 +867,23 @@ inline void perform(const Tile &tile) {
   const auto &x = tile.extra();
   if (!fresh() || !valid_entity(tile.entity) || x.action.empty()) return;
   esphome::api::HomeassistantActionRequest request;
-  request.service = esphome::StringRef(x.action);
+  request.service = decltype(request.service)(esphome::StringRef(x.action));
   request.data.init(1 + x.action_data.size());
   esphome::api::HomeassistantServiceMap target;
-  target.key = esphome::StringRef("entity_id");
-  target.value = esphome::StringRef(tile.entity);
+  target.key = decltype(target.key)(esphome::StringRef("entity_id"));
+  target.value = decltype(target.value)(esphome::StringRef(tile.entity));
   request.data.push_back(target);
   for (const auto &pair : x.action_data) {
     esphome::api::HomeassistantServiceMap entry;
-    entry.key = esphome::StringRef(pair.first);
-    entry.value = esphome::StringRef(pair.second);
+    entry.key = decltype(entry.key)(esphome::StringRef(pair.first));
+    entry.value = decltype(entry.value)(esphome::StringRef(pair.second));
     request.data.push_back(entry);
   }
   request.data_template.init(x.action_templates.size());
   for (const auto &pair : x.action_templates) {
     esphome::api::HomeassistantServiceMap entry;
-    entry.key = esphome::StringRef(pair.first);
-    entry.value = esphome::StringRef(pair.second);
+    entry.key = decltype(entry.key)(esphome::StringRef(pair.first));
+    entry.value = decltype(entry.value)(esphome::StringRef(pair.second));
     request.data_template.push_back(entry);
   }
   send_action(request, tile.entity, true);
@@ -877,15 +895,15 @@ inline void perform(const Tile &tile) {
 inline void options_request(const std::string &entity, unsigned page) {
   if (inbox.empty()) return;
   esphome::api::HomeassistantActionRequest request;
-  request.service = esphome::StringRef("esphome.screen_options");
+  request.service = decltype(request.service)(esphome::StringRef("esphome.screen_options"));
   request.is_event = true;
   const std::string number = std::to_string(page);
   const std::string keys[] = {"inbox", "entity", "page"}, values[] = {inbox, entity, number};
   request.data.init(3);
   for (int i = 0; i < 3; ++i) {
     esphome::api::HomeassistantServiceMap entry;
-    entry.key = esphome::StringRef(keys[i]);
-    entry.value = esphome::StringRef(values[i]);
+    entry.key = decltype(entry.key)(esphome::StringRef(keys[i]));
+    entry.value = decltype(entry.value)(esphome::StringRef(values[i]));
     request.data.push_back(entry);
   }
   esphome::api::global_api_server->send_homeassistant_action(request);
@@ -896,15 +914,15 @@ inline void options_request(const std::string &entity, unsigned page) {
 inline void history_request(const std::string &entity, uint32_t hours) {
   if (inbox.empty()) return;
   esphome::api::HomeassistantActionRequest request;
-  request.service = esphome::StringRef("esphome.screen_history");
+  request.service = decltype(request.service)(esphome::StringRef("esphome.screen_history"));
   request.is_event = true;
   const std::string span = std::to_string(hours);
   const std::string keys[] = {"inbox", "entity", "hours"}, values[] = {inbox, entity, span};
   request.data.init(3);
   for (int i = 0; i < 3; ++i) {
     esphome::api::HomeassistantServiceMap entry;
-    entry.key = esphome::StringRef(keys[i]);
-    entry.value = esphome::StringRef(values[i]);
+    entry.key = decltype(entry.key)(esphome::StringRef(keys[i]));
+    entry.value = decltype(entry.value)(esphome::StringRef(values[i]));
     request.data.push_back(entry);
   }
   esphome::api::global_api_server->send_homeassistant_action(request);
@@ -916,10 +934,10 @@ inline void history_request(const std::string &entity, uint32_t hours) {
 }
 inline void setting_event(const std::string &key, int value) {
   if(inbox.empty())return;
-  esphome::api::HomeassistantActionRequest request;request.service=esphome::StringRef("esphome.screen_setting");request.is_event=true;
+  esphome::api::HomeassistantActionRequest request;request.service = decltype(request.service)(esphome::StringRef("esphome.screen_setting"));request.is_event=true;
   std::string number=std::to_string(value);request.data.init(3);
   const std::string keys[]={"inbox","key","value"},values[]={inbox,key,number};
-  for(int i=0;i<3;++i){esphome::api::HomeassistantServiceMap entry;entry.key=esphome::StringRef(keys[i]);entry.value=esphome::StringRef(values[i]);request.data.push_back(entry);}
+  for(int i=0;i<3;++i){esphome::api::HomeassistantServiceMap entry;entry.key = decltype(entry.key)(esphome::StringRef(keys[i]));entry.value = decltype(entry.value)(esphome::StringRef(values[i]));request.data.push_back(entry);}
   esphome::api::global_api_server->send_homeassistant_action(request);
 }
 } // namespace runtime_tiles
@@ -2413,6 +2431,7 @@ inline int slider_zone(const Widgets &w, int strip) {
   return std::max(8, (int) lv_obj_get_style_space_top(w.tile, LV_PART_MAIN) + content_height(w) - strip);
 }
 inline void bind(size_t index, lv_obj_t *tile, lv_obj_t *title, lv_obj_t *value, lv_obj_t *circle, lv_obj_t *icon) {
+  if (index >= widgets.size()) return;  // tiles 11 and 12 only serve a board with more than ten slots a page
   lv_obj_update_layout(tile);
   // Compact cards need room for two text lines and a separate dimmer track.
   if(lv_obj_get_height(tile)<=80){lv_obj_set_style_pad_top(tile,4,0);lv_obj_set_style_pad_bottom(tile,4,0);}
@@ -3958,9 +3977,9 @@ inline bool check_tile_geometry() {
     bool custom=lv_obj_has_flag(w.title,LV_OBJ_FLAG_HIDDEN);
     bool fits=true;
     if(w.wide && widgets[1].tile){
-      // A wide card ends exactly where the right column ends.
+      // A wide card reaches across the whole row.
       lv_area_t left,right;lv_obj_get_coords(w.tile,&left);lv_obj_get_coords(widgets[1].tile,&right);
-      int expected=lv_obj_get_x(widgets[1].tile)-lv_obj_get_x(widgets[0].tile)+w.base_width;
+      int expected=grid_columns().row;
       fits=lv_obj_get_width(w.tile)==expected;
       if(!fits)ESP_LOGE("ui_test","Wide width FAIL slot=%u width=%d expected=%d",(unsigned)w.index,lv_obj_get_width(w.tile),expected);
     }
@@ -4077,7 +4096,8 @@ inline int place_page(int page) {
   const bool bar=pages>1 && page_buttons;
   const Rows r=rows(bar);
   applied_rows=r;applied_bar=bar;
-  int wide_width=widgets[0].tile && widgets[1].tile ? lv_obj_get_x(widgets[1].tile)-lv_obj_get_x(widgets[0].tile)+widgets[0].base_width : 2*widgets[0].base_width;
+  const GridColumns &g=grid_columns();
+  const int wide_width=g.row;
   // A full card (firmware 0.2.62+) reaches from the first row to the end of the third.
   int full_height=2*r.pitch+r.height;
   // The tile area ends under the third row; a card outside it would be cut off.
@@ -4088,9 +4108,11 @@ inline int place_page(int page) {
   for(size_t slot=0;slot<widgets.size();++slot){
     auto &w=widgets[slot];if(!w.tile)continue;
     if(slot<SLOTS_PER_PAGE && w.index<model.count){
-      const int y=r.top+static_cast<int>(slot/2)*r.pitch;
+      const int y=r.top+static_cast<int>(slot/COLUMNS)*r.pitch;
+      const int x=g.x0+static_cast<int>(slot%COLUMNS)*(g.column+g.gap);
       if(lv_obj_get_style_y(w.tile,LV_PART_MAIN)!=y)lv_obj_set_y(w.tile,y);
-      lv_obj_set_size(w.tile,w.wide?wide_width:w.base_width,w.full?full_height:r.height);lv_obj_remove_flag(w.tile,LV_OBJ_FLAG_HIDDEN);
+      if(lv_obj_get_style_x(w.tile,LV_PART_MAIN)!=x)lv_obj_set_x(w.tile,x);
+      lv_obj_set_size(w.tile,w.wide||w.full?wide_width:g.column,w.full?full_height:r.height);lv_obj_remove_flag(w.tile,LV_OBJ_FLAG_HIDDEN);
     }
     else{lv_obj_add_flag(w.tile,LV_OBJ_FLAG_HIDDEN);hide_extra(w);hide_panel(w);}
   }
@@ -4468,7 +4490,7 @@ inline void cover_tick(uint32_t now) {
 inline void camera_request(const std::string &entity, int size, uint32_t background) {
   if (inbox.empty()) return;
   esphome::api::HomeassistantActionRequest request;
-  request.service = esphome::StringRef("esphome.screen_camera");
+  request.service = decltype(request.service)(esphome::StringRef("esphome.screen_camera"));
   request.is_event = true;
   char size_text[12] = "", background_text[8] = "";
   if (size > 0) { snprintf(size_text, sizeof(size_text), "%d", size); snprintf(background_text, sizeof(background_text), "%06X", (unsigned) background); }
@@ -4477,8 +4499,8 @@ inline void camera_request(const std::string &entity, int size, uint32_t backgro
   request.data.init(count);
   for (int i = 0; i < count; ++i) {
     esphome::api::HomeassistantServiceMap entry;
-    entry.key = esphome::StringRef(keys[i]);
-    entry.value = esphome::StringRef(values[i]);
+    entry.key = decltype(entry.key)(esphome::StringRef(keys[i]));
+    entry.value = decltype(entry.value)(esphome::StringRef(values[i]));
     request.data.push_back(entry);
   }
   esphome::api::global_api_server->send_homeassistant_action(request);

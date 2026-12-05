@@ -5,7 +5,7 @@ import { api, getJson, send, setCsrf } from "./api";
 import { andList, editorLanguage, languageMeta, loadLanguage, type NumberMarks, pickLanguage, STYLE_MARKS, t } from "./i18n";
 import {
   arrange, cellsOf, entriesOf, firstFree, fits, isFull, isWide, MAX_PAGES, nearestFree, newTile, normalize, occupied, pageCount, pageOf,
-  pageTarget, rowStart, sizeOf, SLOTS_PER_PAGE, strandedPages, supportsFirmware as supportsVersion, tileLimit as limitFor,
+  pageTarget, rowStart, sameGrid, setGrid, sizeOf, SLOTS_PER_PAGE, strandedPages, supportsFirmware as supportsVersion, tileLimit as limitFor,
 } from "./model/layout";
 import { agoText, BAR_METRICS, clockText, dateText, itemKey, type ItemView, whenBarFontsLoad } from "./model/topbar";
 import { versionAtLeast } from "./model/layout";
@@ -248,6 +248,9 @@ export function select(id: string | null) {
   if (!screen) { state.layout = null; return; }
   // A plain copy: the inventory is reactive, and structuredClone refuses a proxy.
   const layout: Layout = JSON.parse(JSON.stringify(screen.layout));
+  // SDS fork: the cells of this screen's page grid (the add-on sends it with the screen and the layout).
+  setGrid(screen.grid ?? layout.grid);
+  if (screen.grid) layout.grid = screen.grid;
   normalize(layout);
   layout.pages = pageCount(entriesOf(layout), layout.pages);
   state.layout = layout;
@@ -464,6 +467,8 @@ function adopt(source: Partial<Layout>, said: (fit?: { kept: number; total: numb
     .filter((t): t is Tile => Boolean(t && typeof t === "object" && typeof t.entity === "string" && t.entity.includes(".")))
     .map((t) => ({ entity: t.entity, name: typeof t.name === "string" ? t.name : "", slot: Number.isInteger(t.slot) ? t.slot : -1,
                    ...(t.options && typeof t.options === "object" ? { options: { ...t.options } } : {}) }) as Tile);
+  // A layout from a screen with another page grid keeps its order and packs anew on this one (SDS fork).
+  if (!sameGrid(source.grid, layout.grid)) tiles.forEach((t) => (t.slot = -1));
   const seen = new Set<string>();
   const unique = tiles.filter((t) => repeatable(t.entity) || (!seen.has(t.entity) && seen.add(t.entity)));
   const kept = unique.slice(0, tileLimit.value);

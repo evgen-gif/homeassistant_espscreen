@@ -1,5 +1,7 @@
 """Pure validation, firmware generation and bounded display protocol."""
 import base64
+import contextlib
+import contextvars
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -51,7 +53,9 @@ BIG_BOARDS = frozenset({'guition', 'panel7', 'panel10'})
 # Boards whose orientation is fixed in the profile (a portrait matrix turned by LVGL): no Rotation setting.
 FIXED_ROTATION_BOARDS = frozenset({'panel10'})
 # Firmware shipped with this app release; screens below it get an update offer.
-FIRMWARE_VERSION = '0.2.177'
+FIRMWARE_VERSION = '0.2.178'
+# SDS fork: the page grid of the board (GRIDS), twelve tiles a page on the 10-inch panel.
+GRID_MIN_FIRMWARE = (0, 2, 178)
 # The Auto standby switch a screen offers Home Assistant automations.
 AUTO_STANDBY_MIN_FIRMWARE = '0.2.41'
 # The settings page the screen opens itself, and the screen.settings tile that opens it.
@@ -103,10 +107,48 @@ ENERGY_NUMBERS = ('min', 'max', 'warn', 'alarm')
 
 # Grid positions: two columns, three rows per page, at most eight pages. A tile's
 # `slot` is its absolute cell (page * 6 + row * 2 + column); a wide tile starts in
-# the left column and also covers the cell to its right. Empty cells are allowed.
+# the left column and covers the whole row. Empty cells are allowed.
 SLOTS_PER_PAGE = 6
 MAX_PAGES = 8
 MAX_SLOTS = MAX_PAGES * SLOTS_PER_PAGE
+# SDS fork: a board can have a wider page (its firmware builds with -DSMART_DISPLAY_COLUMNS). (columns, rows) per board;
+# everything else keeps two columns of three rows. A layout remembers the grid it was made for (`grid`), and the
+# helpers below read the grid of the layout being worked on from `on_grid`.
+DEFAULT_GRID = (2, 3)
+GRIDS = {'panel10': (4, 3)}
+_GRID = contextvars.ContextVar('grid', default=DEFAULT_GRID)
+
+def grid_of_board(board):
+    return GRIDS.get(board, DEFAULT_GRID)
+
+def grid_of(layout):
+    """The grid a stored or sent layout is on (two by three when it doesn't say)."""
+    grid = layout.get('grid') if isinstance(layout, dict) else None
+    if isinstance(grid, (list, tuple)) and tuple(grid) in set(GRIDS.values()) | {DEFAULT_GRID}:
+        return tuple(grid)
+    return DEFAULT_GRID
+
+@contextlib.contextmanager
+def on_grid(grid):
+    token = _GRID.set(tuple(grid) if grid else DEFAULT_GRID)
+    try:
+        yield
+    finally:
+        _GRID.reset(token)
+
+def columns():
+    return _GRID.get()[0]
+
+def slots_per_page():
+    return _GRID.get()[0] * _GRID.get()[1]
+
+def max_slots():
+    return MAX_PAGES * slots_per_page()
+
+def column_names():
+    """How an event names a column: left and right on two columns, else 1 to N (left and right still mean the edges)."""
+    n = columns()
+    return {'left': 0, 'right': n - 1, **{str(i + 1): i for i in range(n)}}
 
 TILE_SIZES_ON_SCREEN = ('single', 'wide', 'full')
 
@@ -123,16 +165,16 @@ def is_full(tile):
     return tile_size(tile) == 'full'
 
 def cells_of(size):
-    return SLOTS_PER_PAGE if size == 'full' else 2 if size in ('wide', True) else 1
+    return slots_per_page() if size == 'full' else columns() if size in ('wide', True) else 1
 
 def page_start(slot):
-    return slot - slot % SLOTS_PER_PAGE
+    return slot - slot % slots_per_page()
 
 def footprint(slot, size):
     """The cells a tile of `size` takes from `slot` (True still means wide)."""
     if size == 'full':
-        return tuple(range(page_start(slot), page_start(slot) + SLOTS_PER_PAGE))
-    return (slot, slot + 1) if size in ('wide', True) else (slot,)
+        return tuple(range(page_start(slot), page_start(slot) + slots_per_page()))
+    return tuple(range(slot, slot + columns())) if size in ('wide', True) else (slot,)
 
 def pack_slots(tiles):
     """In-order packing, the rule before explicit positions and what firmware without
@@ -140,10 +182,10 @@ def pack_slots(tiles):
     position, slots = 0, []
     for tile in tiles:
         size = tile_size(tile)
-        if size == 'full' and position % SLOTS_PER_PAGE:
-            position += SLOTS_PER_PAGE - position % SLOTS_PER_PAGE
-        elif size == 'wide' and position % 2:
-            position += 1
+        if size == 'full' and position % slots_per_page():
+            position += slots_per_page() - position % slots_per_page()
+        elif size == 'wide' and position % columns():
+            position += columns() - position % columns()
         slots.append(position)
         position += cells_of(size)
     return slots
@@ -153,7 +195,7 @@ def packed_slots(tiles):
     tiles with one of them double-width, or 43 with one full-page tile), before a save or an event stores it (app
     0.2.78; the save used to fail later with "Invalid tile position")."""
     slots = pack_slots(tiles)
-    if any(footprint(slot, tile_size(tile))[-1] >= MAX_SLOTS for tile, slot in zip(tiles, slots)):
+    if any(footprint(slot, tile_size(tile))[-1] >= max_slots() for tile, slot in zip(tiles, slots)):
         raise ValueError(t('addon.errors.layout.eight_pages'))
     return slots
 
@@ -561,12 +603,12 @@ def free_slot(tiles, size, page=None, skip=None):
     """The first cell a tile of this size fits in, on `page` or anywhere; None when there is no room."""
     cells = occupied_cells(tiles, skip)
     size = 'wide' if size is True else size
-    first = 0 if page is None else page * SLOTS_PER_PAGE
-    last = MAX_SLOTS if page is None else min(MAX_SLOTS, first + SLOTS_PER_PAGE)
+    first = 0 if page is None else page * slots_per_page()
+    last = max_slots() if page is None else min(max_slots(), first + slots_per_page())
     for slot in range(first, last):
-        if size == 'full' and slot % SLOTS_PER_PAGE:
+        if size == 'full' and slot % slots_per_page():
             continue
-        if size == 'wide' and (slot % 2 or slot + 1 >= last):
+        if size == 'wide' and (slot % columns() or slot + columns() > last):
             continue
         if not set(footprint(slot, size)) & cells:
             return slot
@@ -578,8 +620,8 @@ def place_tile(tile, tiles, page=None, slot=None):
     if slot is not None:
         if size == 'full':
             slot = page_start(slot)
-        elif size == 'wide' and slot % 2:
-            slot -= 1
+        elif size == 'wide' and slot % columns():
+            slot -= slot % columns()
         wanted = set(footprint(slot, size))
         taken = next((t for t in tiles if t is not tile and 'slot' in t and wanted & set(footprint(t['slot'], tile_size(t)))), None)
         if taken:
@@ -645,23 +687,24 @@ def event_page(data):
 def event_slot(data, page):
     """An exact spot: `slot` as the editor counts it, or `row` and `column` within a page."""
     if data.get('slot') not in (None, ''):
-        if not str(data['slot']).strip().isdigit() or not 0 <= int(data['slot']) < MAX_SLOTS:
-            raise ValueError(t('addon.errors.events.spot_range', last=MAX_SLOTS - 1))
+        if not str(data['slot']).strip().isdigit() or not 0 <= int(data['slot']) < max_slots():
+            raise ValueError(t('addon.errors.events.spot_range', last=max_slots() - 1))
         return int(data['slot'])
     if data.get('row') in (None, '') and data.get('column') in (None, ''):
         return None
     if page is None:
         raise ValueError(t('addon.errors.events.row_needs_page'))
     row = str(data.get('row', 1)).strip()
-    if not row.isdigit() or not 1 <= int(row) <= SLOTS_PER_PAGE // 2:
-        raise ValueError(t('addon.errors.events.row_range', last=SLOTS_PER_PAGE // 2))
-    column = loose(data.get('column') or 'left')
-    if column not in ('left', 'right'):
+    rows = slots_per_page() // columns()
+    if not row.isdigit() or not 1 <= int(row) <= rows:
+        raise ValueError(t('addon.errors.events.row_range', last=rows))
+    column = loose(str(data.get('column') or 'left'))
+    if column not in column_names():
         raise ValueError(t('addon.errors.events.column'))
-    return page * SLOTS_PER_PAGE + (int(row) - 1) * 2 + (1 if column == 'right' else 0)
+    return page * slots_per_page() + (int(row) - 1) * columns() + column_names()[column]
 
 def page_of(tile):
-    return tile.get('slot', 0) // SLOTS_PER_PAGE
+    return tile.get('slot', 0) // slots_per_page()
 
 def copies_of(tiles, entity):
     """The tiles of one entity in slot order: one, or several copies of a navigation tile (firmware 0.2.65+)."""
@@ -680,7 +723,7 @@ def event_source(data):
     """(page, slot) of the copy a move event means: `from_page` counted from one, or `from_slot`; None when not named."""
     page = event_page({'page': data.get('from_page')})
     slot = event_slot({'slot': data.get('from_slot')}, None)
-    return (slot // SLOTS_PER_PAGE if slot is not None else page), slot
+    return (slot // slots_per_page() if slot is not None else page), slot
 
 def not_there(entity, page, slot):
     """The answer to an event that named a place where the tile isn't: "... is not on spot 12" or "... on page 3"."""
@@ -690,20 +733,20 @@ def not_there(entity, page, slot):
 
 def pack_page(tiles, page):
     """Give these tiles the cells of one page, in the order they are in."""
-    position = page * SLOTS_PER_PAGE
-    last = position + SLOTS_PER_PAGE
+    position = page * slots_per_page()
+    last = position + slots_per_page()
     for tile in tiles:
         size = tile_size(tile)
-        if size == 'full' and (position != page * SLOTS_PER_PAGE or len(tiles) > 1):
+        if size == 'full' and (position != page * slots_per_page() or len(tiles) > 1):
             raise ValueError(t('addon.errors.events.full_page_alone', page=page + 1))
-        if size == 'wide' and position % 2:
-            position += 1
+        if size == 'wide' and position % columns():
+            position += columns() - position % columns()
         if position + cells_of(size) > last:
             raise ValueError(t('addon.errors.events.does_not_fit', page=page + 1))
         tile['slot'] = position
         position += cells_of(size)
 
-def run_tile_event(layout, action, data, repeat_pages=False):
+def _run_tile_event(layout, action, data, repeat_pages=False):
     """(layout, tile): the layout after one tile event and the tile it placed, changed, moved or removed (None for an
     order). Raises ValueError with the sentence the log and the answer show.
 
@@ -717,7 +760,7 @@ def run_tile_event(layout, action, data, repeat_pages=False):
     page = event_page(data)
     slot = event_slot(data, page)
     if slot is not None and page is None:
-        page = slot // SLOTS_PER_PAGE
+        page = slot // slots_per_page()
     if action == 'order':
         wanted = data.get('entities') or data.get('order') or []
         if isinstance(wanted, str):
@@ -807,14 +850,14 @@ def run_tile_event(layout, action, data, repeat_pages=False):
         move = found is None or had_slot is None or (not chosen and (page is not None or slot is not None))
         if not move and size != was_size:
             # A tile that just grew keeps its spot when the cells it needs are free.
-            start = page_start(had_slot) if size == 'full' else had_slot - had_slot % 2 if size == 'wide' else had_slot
+            start = page_start(had_slot) if size == 'full' else had_slot - had_slot % columns() if size == 'wide' else had_slot
             move = start != had_slot or bool(set(footprint(start, size)) & occupied_cells([t for t in tiles if t is not tile]))
         if move:
             tile.pop('slot', None)
             if size == 'full' and had_slot is not None and ((page is None and slot is None) or chosen):
                 # A tile that grew to the whole page stays on its page when the page is otherwise empty.
                 try:
-                    place_tile(tile, tiles, had_slot // SLOTS_PER_PAGE)
+                    place_tile(tile, tiles, had_slot // slots_per_page())
                 except ValueError:
                     place_tile(tile, tiles)
             elif chosen:
@@ -825,6 +868,11 @@ def run_tile_event(layout, action, data, repeat_pages=False):
     result['tiles'] = tiles
     return result, found
 
+def run_tile_event(layout, action, data, repeat_pages=False):
+    """_run_tile_event on the layout's own grid (SDS fork)."""
+    with on_grid(grid_of(layout)):
+        return _run_tile_event(layout, action, data, repeat_pages)
+
 def apply_tile_event(layout, action, data, repeat_pages=False):
     """The layout after one tile event (run_tile_event without the tile it acted on)."""
     return run_tile_event(layout, action, data, repeat_pages)[0]
@@ -833,11 +881,14 @@ def layout_snapshot(screen, layout):
     """What a screen shows, for the sensor the app publishes in Home Assistant: one entry per tile with
     the page and the spot it is in, so an assistant can read the screen before it changes it."""
     tiles = []
+    cols, rows = grid_of(layout)
+    per_page = cols * rows
     for tile in sorted(layout.get('tiles', []), key=lambda item: item.get('slot', 0)):
         slot, options = tile.get('slot', 0), tile.get('options', {})
+        column = slot % cols
         tiles.append({'entity': tile['entity'], 'name': tile.get('name') or '',
-                      'page': slot // SLOTS_PER_PAGE + 1, 'row': slot % SLOTS_PER_PAGE // 2 + 1,
-                      'column': 'right' if slot % 2 else 'left', 'slot': slot,
+                      'page': slot // per_page + 1, 'row': slot % per_page // cols + 1,
+                      'column': ('left' if column == 0 else 'right') if cols == 2 else column + 1, 'slot': slot,
                       'size': options.get('size', 'single'), 'controls': options.get('controls', ''),
                       'display': options.get('display', 'standard'), 'tap': options.get('tap', 'auto'),
                       **({'action': options['action']} if options.get('tap') == 'action' and 'action' in options else {}),
@@ -940,7 +991,7 @@ def validate_energy_options(options):
             del clean['energy']
     return clean
 
-def validate_layout(data, stored=False):
+def _validate_layout(data, stored=False):
     """A layout as the editor, a tile event or the storage gives it. `stored`: loaded from the app's own data, where a
     tile setting this version doesn't know (saved by a newer app) stays as it is instead of stopping the app."""
     if not isinstance(data, dict):
@@ -1021,12 +1072,12 @@ def validate_layout(data, stored=False):
     if any(slot is not None for slot in given):
         occupied = set()
         for item, slot in zip(clean, given):
-            if type(slot) is not int or not 0 <= slot < MAX_SLOTS:
+            if type(slot) is not int or not 0 <= slot < max_slots():
                 raise ValueError(t('addon.errors.layout.position'))
             size = tile_size(item)
-            if size == 'full' and slot % SLOTS_PER_PAGE:
+            if size == 'full' and slot % slots_per_page():
                 raise ValueError(t('addon.errors.layout.full_page_top'))
-            if size == 'wide' and slot % 2:
+            if size == 'wide' and slot % columns():
                 raise ValueError(t('addon.errors.layout.wide_left'))
             for cell in footprint(slot, size):
                 if cell in occupied:
@@ -1048,6 +1099,35 @@ def validate_layout(data, stored=False):
     if 'header' in data:
         result['header'] = validate_header(data['header'])
     return result
+
+def validate_layout(data, stored=False):
+    """A layout as the editor, a tile event or the storage gives it, on its own grid (SDS fork): `grid` [columns, rows]
+    when it isn't two by three. `stored`: loaded from the app's own data, where a tile setting this version doesn't know
+    (saved by a newer app) stays as it is instead of stopping the app."""
+    grid = grid_of(data)
+    if isinstance(data, dict) and data.get('grid') not in (None, list(grid), tuple(grid)):
+        raise ValueError(t('addon.errors.layout.invalid'))
+    with on_grid(grid):
+        result = _validate_layout(data, stored)
+    if grid != DEFAULT_GRID:
+        result['grid'] = list(grid)
+    return result
+
+def regrid_layout(layout, grid):
+    """The same layout on another grid (SDS fork): the tiles keep their order and repack page by page, a full card on a
+    page of its own. Unchanged when it already is on that grid."""
+    grid = tuple(grid)
+    if grid_of(layout) == grid:
+        return layout
+    tiles = sorted((dict(tile) for tile in layout.get('tiles', [])), key=lambda tile: tile.get('slot', 0))
+    with on_grid(grid):
+        for tile, slot in zip(tiles, packed_slots(tiles)):
+            tile['slot'] = slot
+    result = {key: value for key, value in layout.items() if key not in ('tiles', 'grid', 'pages')}
+    result['tiles'] = tiles
+    if grid != DEFAULT_GRID:
+        result['grid'] = list(grid)
+    return validate_layout(result)
 
 def local_clock(value, tz):
     """HH:MM in the home's time zone for an ISO timestamp; '' when unusable."""

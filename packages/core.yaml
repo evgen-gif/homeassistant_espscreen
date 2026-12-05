@@ -14,7 +14,7 @@
 # fonts/materialdesignicons-webfont.ttf (Apache 2.0, github.com/Templarian/MaterialDesign-Webfont).
 ############################################################
 substitutions:
-  SCREEN_FIRMWARE_VERSION: "0.2.177"
+  SCREEN_FIRMWARE_VERSION: "0.2.178"
   DASHBOARD_INBOX_INTERNAL: "false"
   CALIBRATION_ON_BOOT: "false"                     # a bench build: start on the touch test page
   ROOM_NAME: ""                                    # top left until ESP Screens sends the screen name
@@ -145,6 +145,8 @@ esphome:
           runtime_tiles::bind(7, id(tile8), id(t8_title), id(t8_value), id(tile8_icon_circle), id(tile8_icon_lbl));
           runtime_tiles::bind(8, id(tile9), id(t9_title), id(t9_value), id(tile9_icon_circle), id(tile9_icon_lbl));
           runtime_tiles::bind(9, id(tile10), id(t10_title), id(t10_value), id(tile10_icon_circle), id(tile10_icon_lbl));
+          runtime_tiles::bind(10, id(tile11), id(t11_title), id(t11_value), id(tile11_icon_circle), id(tile11_icon_lbl));
+          runtime_tiles::bind(11, id(tile12), id(t12_title), id(t12_value), id(tile12_icon_circle), id(tile12_icon_lbl));
           runtime_tiles::detail = [](runtime_tiles::Tile &t) {
             light_controls::fallback = light_controls::State{};
             light_controls::fallback.hue = t.hue;
@@ -2079,6 +2081,98 @@ lvgl:
                         clickable: false
                     - label:
                         id: t10_value
+                        x: ${TILE_VALUE_X}
+                        y: ${TILE_VALUE_Y}
+                        text: "—"
+                        styles: style_value
+                        clickable: false
+
+              # ---------- TILE 11 (SDS fork: the third and fourth column of a 4 x 3 page) ----------
+              - obj:
+                  id: tile11
+                  hidden: true
+                  x: ${GRID_COL1_X}
+                  y: ${GRID_ROW5_Y}
+                  width: ${TILE_W}
+                  height: ${TILE_H}
+                  styles: style_tile
+                  scrollable: false
+                  scrollbar_mode: 'OFF'
+                  pressed:
+                    bg_opa: 45%
+                  widgets:
+                    - obj:
+                        id: tile11_icon_circle
+                        x: ${TILE_ICON_X}
+                        y: ${TILE_ICON_Y}
+                        width: ${TILE_ICON_SIZE}
+                        height: ${TILE_ICON_SIZE}
+                        styles: style_icon_circle
+                        clickable: false
+                        scrollable: false
+                        scrollbar_mode: 'OFF'
+                        widgets:
+                          - label:
+                              id: tile11_icon_lbl
+                              align: CENTER
+                              text_font: materialdesign_icons
+                              text: "\U000F04B9"
+                              clickable: false
+                    - label:
+                        id: t11_title
+                        x: ${TILE_TITLE_X}
+                        y: ${TILE_TITLE_Y}
+                        text: "Tile 9"
+                        styles: style_title
+                        clickable: false
+                    - label:
+                        id: t11_value
+                        x: ${TILE_VALUE_X}
+                        y: ${TILE_VALUE_Y}
+                        text: "—"
+                        styles: style_value
+                        clickable: false
+
+              # ---------- TILE 12 (SDS fork: the third and fourth column of a 4 x 3 page) ----------
+              - obj:
+                  id: tile12
+                  hidden: true
+                  x: ${GRID_COL2_X}
+                  y: ${GRID_ROW5_Y}
+                  width: ${TILE_W}
+                  height: ${TILE_H}
+                  styles: style_tile
+                  scrollable: false
+                  scrollbar_mode: 'OFF'
+                  pressed:
+                    bg_opa: 45%
+                  widgets:
+                    - obj:
+                        id: tile12_icon_circle
+                        x: ${TILE_ICON_X}
+                        y: ${TILE_ICON_Y}
+                        width: ${TILE_ICON_SIZE}
+                        height: ${TILE_ICON_SIZE}
+                        styles: style_icon_circle
+                        clickable: false
+                        scrollable: false
+                        scrollbar_mode: 'OFF'
+                        widgets:
+                          - label:
+                              id: tile12_icon_lbl
+                              align: CENTER
+                              text_font: materialdesign_icons
+                              text: "\U000F002A"
+                              clickable: false
+                    - label:
+                        id: t12_title
+                        x: ${TILE_TITLE_X}
+                        y: ${TILE_TITLE_Y}
+                        text: "Tile 10"
+                        styles: style_title
+                        clickable: false
+                    - label:
+                        id: t12_value
                         x: ${TILE_VALUE_X}
                         y: ${TILE_VALUE_Y}
                         text: "—"

@@ -19,6 +19,8 @@ export type Layout = {
   title: string;
   tiles: Tile[];
   pages?: number;
+  // SDS fork: [columns, rows] of the page grid the slots count on; two by three when missing.
+  grid?: number[];
   header?: { items: HeaderItem[] };
   settings?: Record<string, any>;
   [key: string]: unknown;
@@ -32,7 +34,9 @@ export type UpdateInfo = {
 export type SettingsView = { owner: string; keys: string[]; values: Record<string, any>; unavailable: string[] };
 export type Screen = {
   id: string; name: string; online: boolean; area?: string; firmware?: string; board?: string;
-  layout: Layout; update?: UpdateInfo; settings?: SettingsView; delivery?: string; status?: string;
+  layout: Layout; update?: UpdateInfo;
+  // SDS fork: the page grid the screen draws, [columns, rows] (two by three when missing).
+  grid?: number[]; settings?: SettingsView; delivery?: string; status?: string;
   alert_action?: string; dismiss_action?: string;
   // What the add-on reads from the firmware (app 0.2.78): its X.Y.Z (null when unknown), how many tiles it holds,
   // whether it draws full-page tiles, and whether it takes several tiles that go to the same page.

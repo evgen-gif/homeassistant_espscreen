@@ -1,14 +1,25 @@
 // ---- Grid positions ----
-// Two columns, three rows per page, at most eight pages. A tile's `slot` is its absolute
-// cell (page * 6 + row * 2 + column); a wide tile starts in the left column and also covers
-// the cell to its right; a full tile (firmware 0.2.62+) starts a page and covers all six cells.
+// COLUMNS x ROWS per page (two by three unless the screen says otherwise), at most eight pages. A tile's `slot` is its
+// absolute cell (page * SLOTS_PER_PAGE + row * COLUMNS + column); a wide tile starts in the left column and covers the row; a full tile (firmware 0.2.62+) starts a page and covers all six cells.
 // Empty cells are allowed and stay exactly where they are.
 import { t } from "../i18n";
 import type { Inventory, Layout, Tile } from "../types";
 
-export const SLOTS_PER_PAGE = 6;
+// SDS fork: the page grid follows the screen (the add-on sends `grid`, [columns, rows]; the 10-inch panel has 4 x 3).
+// ES module bindings stay live, so every importer sees the grid of the screen that is open.
 export const MAX_PAGES = 8;
-export const MAX_SLOTS = MAX_PAGES * SLOTS_PER_PAGE;
+export let COLUMNS = 2;
+export let ROWS = 3;
+export let SLOTS_PER_PAGE = 6;
+export let MAX_SLOTS = MAX_PAGES * SLOTS_PER_PAGE;
+export function setGrid(grid?: unknown) {
+  const [columns, rows] = Array.isArray(grid) && grid.length === 2 && grid.every((n) => Number.isInteger(n) && n > 0) ? (grid as number[]) : [2, 3];
+  COLUMNS = columns;
+  ROWS = rows;
+  SLOTS_PER_PAGE = columns * rows;
+  MAX_SLOTS = MAX_PAGES * SLOTS_PER_PAGE;
+}
+export const sameGrid = (a?: unknown, b?: unknown) => JSON.stringify(a ?? [2, 3]) === JSON.stringify(b ?? [2, 3]);
 
 export type Entry = { tile: Tile; slot: number };
 // A tile is single, wide (a row) or full (the whole page); `true` still means wide.
@@ -23,11 +34,11 @@ export const sizeOf = (tile: Tile): Size => (SIZES.includes(tile.options?.size a
 export const isWide = (tile: Tile) => sizeOf(tile) !== "single";
 export const isFull = (tile: Tile) => sizeOf(tile) === "full";
 export const pageStart = (slot: number) => slot - (slot % SLOTS_PER_PAGE);
-export const rowStart = (slot: number) => slot - (slot % 2);
+export const rowStart = (slot: number) => slot - (slot % COLUMNS);
 export const pageOf = (slot: number) => Math.floor(slot / SLOTS_PER_PAGE);
-export const spanOf = (size: SizeLike) => (asSize(size) === "full" ? SLOTS_PER_PAGE : asSize(size) === "wide" ? 2 : 1);
+export const spanOf = (size: SizeLike) => (asSize(size) === "full" ? SLOTS_PER_PAGE : asSize(size) === "wide" ? COLUMNS : 1);
 export const cellsOf = (slot: number, size: SizeLike) =>
-  asSize(size) === "full" ? Array.from({ length: SLOTS_PER_PAGE }, (_, i) => pageStart(slot) + i) : asSize(size) === "wide" ? [slot, slot + 1] : [slot];
+  asSize(size) === "full" ? Array.from({ length: SLOTS_PER_PAGE }, (_, i) => pageStart(slot) + i) : asSize(size) === "wide" ? Array.from({ length: COLUMNS }, (_, i) => slot + i) : [slot];
 // The cell a tile of `size` starts at when dropped on `slot`.
 export const startOf = (slot: number, size: SizeLike) => (asSize(size) === "full" ? pageStart(slot) : asSize(size) === "wide" ? rowStart(slot) : slot);
 export const entriesOf = (layout: Layout): Entry[] => layout.tiles.map((tile) => ({ tile, slot: tile.slot }));
@@ -38,7 +49,7 @@ export function packSlots(tiles: Tile[]) {
   return tiles.map((tile) => {
     const size = sizeOf(tile);
     if (size === "full" && position % SLOTS_PER_PAGE) position += SLOTS_PER_PAGE - (position % SLOTS_PER_PAGE);
-    else if (size === "wide" && position % 2 === 1) position++;
+    else if (size === "wide" && position % COLUMNS) position += COLUMNS - (position % COLUMNS);
     const slot = position;
     position += spanOf(size);
     return slot;
@@ -63,7 +74,7 @@ export function occupied(entries: Entry[]) {
 }
 export const fits = (taken: Set<number>, slot: number, size: SizeLike) =>
   Number.isInteger(slot) && slot >= 0 && slot < MAX_SLOTS &&
-  (asSize(size) === "full" ? slot % SLOTS_PER_PAGE === 0 : asSize(size) === "wide" ? slot + 1 < MAX_SLOTS && !(slot % 2) : true) &&
+  (asSize(size) === "full" ? slot % SLOTS_PER_PAGE === 0 : asSize(size) === "wide" ? slot + COLUMNS <= MAX_SLOTS && !(slot % COLUMNS) : true) &&
   cellsOf(slot, size).every((c) => !taken.has(c));
 export function firstFree(taken: Set<number>, size: SizeLike, from = 0) {
   for (let slot = from; slot < MAX_SLOTS; slot++) if (fits(taken, slot, size)) return slot;
@@ -171,7 +182,7 @@ export const supportsFirmware = (firmware: string | undefined | null, major: num
   versionAtLeast(firmware, `${major}.${minor}.${patch}`);
 // Firmware 0.2.62 holds one tile per slot (48); 0.2.7 twenty; older firmware ten. The add-on tells the editor per
 // screen (tile_limit, app 0.2.78); this rule stays for a screen entry without it.
-export const MAX_TILES = MAX_SLOTS;
+export const MAX_TILES = 48;
 export function tileLimit(firmware: string | undefined | null) {
   if (parseVersion(firmware).length !== 3) return 10;
   return versionAtLeast(firmware, "0.2.62") ? MAX_TILES : versionAtLeast(firmware, "0.2.7") ? 20 : 10;

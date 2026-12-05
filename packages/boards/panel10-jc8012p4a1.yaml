@@ -337,7 +337,11 @@ substitutions:
 
 esphome:
   # P4: no LVGL snapshot (the S3-only diagnostics header stays out); the board's includes come from the entry file.
-  platformio_options: {}
+  # SDS fork: four columns of three rows on this panel (runtime_model.h), twelve tiles a page instead of six. ESP Screen
+  # Manager lays out a panel10 screen on the same grid (core.GRIDS).
+  platformio_options:
+    build_flags:
+      - -DSMART_DISPLAY_COLUMNS=4
 
 esp32:
   board: esp32-p4-evboard
