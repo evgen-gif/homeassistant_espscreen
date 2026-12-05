@@ -14,7 +14,7 @@
 # fonts/materialdesignicons-webfont.ttf (Apache 2.0, github.com/Templarian/MaterialDesign-Webfont).
 ############################################################
 substitutions:
-  SCREEN_FIRMWARE_VERSION: "0.2.189"
+  SCREEN_FIRMWARE_VERSION: "0.2.190"
   DASHBOARD_INBOX_INTERNAL: "false"
   CALIBRATION_ON_BOOT: "false"                     # a bench build: start on the touch test page
   ROOM_NAME: ""                                    # top left until ESP Screens sends the screen name
@@ -1449,29 +1449,6 @@ lvgl:
   # is filled by the alert_show script. Fixed positions, no layout engine.
   top_layer:
     widgets:
-      # Home (SDS fork, 0.2.202): over every page, card and settings page, a big key with the house that takes the
-      # screen back to page 1. On the top layer, so an open card cannot cover it; under an alert (next).
-      - button:
-          id: btn_home
-          x: ${ (HEADER_INSET | int) - 14 }
-          y: ${ (HEADER_Y | int) - 16 }
-          width: 72
-          height: 64
-          bg_opa: TRANSP
-          shadow_opa: TRANSP
-          border_width: 0
-          radius: 16
-          pressed:
-            bg_opa: 20%
-          on_press:
-            - script.execute: go_home
-          widgets:
-            - label:
-                id: lbl_home
-                align: CENTER
-                text: "\U000F02DC"
-                styles: style_room
-                text_font: materialdesign_icons_mini
       - obj:
           id: alert_overlay
           x: 0
@@ -1592,7 +1569,30 @@ lvgl:
             width: 2
             height: 2
             options: ["-"]
-        # Home (SDS fork): the house before the name is a key on the top layer (below); the name takes page 1 too.
+        # Home (SDS fork, 0.2.204): a big key with the house that takes the screen back to page 1. On the page, under
+        # the cards: an open card covers it, so the card's own back key answers there (on the top layer it took that
+        # tap and went home).
+        - button:
+            id: btn_home
+            x: ${ (HEADER_INSET | int) - 14 }
+            y: ${ (HEADER_Y | int) - 16 }
+            width: 72
+            height: 64
+            bg_opa: TRANSP
+            shadow_opa: TRANSP
+            border_width: 0
+            radius: 16
+            pressed:
+              bg_opa: 20%
+            on_press:
+              - script.execute: go_home
+            widgets:
+              - label:
+                  id: lbl_home
+                  align: CENTER
+                  text: "\U000F02DC"
+                  styles: style_room
+                  text_font: materialdesign_icons_mini
         - label:
             id: lbl_room
             x: ${ (HEADER_INSET | int) + 44 }
