@@ -6,8 +6,8 @@
 # entities), and boards/panel7-jc1060p470c.yaml with this board's hardware and sizes. docs/PROFILES.md says how
 # the files fit together. guition-4848s040.yaml builds the same two files from a checkout.
 substitutions:
-  FONT_DIR: "https://raw.githubusercontent.com/evgen-gif/homeassistant_espscreen/main/fonts"
-  IMAGE_DIR: "https://raw.githubusercontent.com/evgen-gif/homeassistant_espscreen/main/images"
+  FONT_DIR: "https://raw.githubusercontent.com/evgen-gif/homeassistant_espscreen/legacy-0.2/fonts"
+  IMAGE_DIR: "https://raw.githubusercontent.com/evgen-gif/homeassistant_espscreen/legacy-0.2/images"
 
 packages:
   core: !include core.yaml
@@ -17,7 +17,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/evgen-gif/homeassistant_espscreen.git
-      ref: main
+      ref: legacy-0.2
       path: components
     refresh: 0s
     components: [smart_display]
