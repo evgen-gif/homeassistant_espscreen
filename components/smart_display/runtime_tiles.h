@@ -2583,7 +2583,8 @@ inline lv_obj_t *part_image(Widgets &w,unsigned i,const lv_image_dsc_t *dsc,int 
   if(!p){p=lv_image_create(w.extra);lv_obj_remove_flag(p,LV_OBJ_FLAG_CLICKABLE);lv_obj_remove_flag(p,LV_OBJ_FLAG_SCROLLABLE);}
   if(lv_image_get_src(p)!=dsc)lv_image_set_src(p,dsc);
   const int native=dsc->header.h>0?dsc->header.h:1,scale=std::max(16,height*256/native),shown=native*scale/256;
-  lv_image_set_scale(p,scale);lv_image_set_inner_align(p,LV_IMAGE_ALIGN_TOP_LEFT);
+  // Scale about the top-left corner: about the default centre a picture scaled up ran up and left over the day above.
+  lv_image_set_pivot(p,0,0);lv_image_set_scale(p,scale);lv_image_set_inner_align(p,LV_IMAGE_ALIGN_TOP_LEFT);
   lv_obj_set_size(p,shown,shown);lv_obj_set_pos(p,x+std::max(0,(width-shown)/2),y);
   lv_obj_remove_flag(p,LV_OBJ_FLAG_HIDDEN);return p;
 }
