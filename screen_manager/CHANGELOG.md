@@ -1,3 +1,9 @@
+## 0.2.208 (firmware 0.2.194)
+
+The SDS fork: a home key a finger finds.
+
+- **Home key.** One wide key under the house and the room's name together, the house at the tile icons' size; the small house alone was often missed.
+
 ## 0.2.207 (firmware 0.2.193)
 
 The SDS fork: weather pictures stay in their place.
