@@ -2,17 +2,28 @@
 // The bar at the top of a mockup page, drawn as the screen draws it: name left, items right.
 import { computed } from "vue";
 import { t } from "../i18n";
-import { barLayout, dotted, type BarPart } from "../model/topbar";
-import { barMetrics, screenText, state, topbarItems, topbarView } from "../store";
+import { handAngles } from "../model/clock";
+import { barLayout, dotted, inkOf, type BarMetrics, type BarPart } from "../model/topbar";
+import TesseraMark from "./TesseraMark.vue";
+import { useUiStore } from "../stores/ui";
+import { useEntitiesStore } from "../stores/entities";
+import { useTopbarStore } from "../stores/topbar";
+import { useCanvasStore } from "../stores/canvas";
 
-const props = defineProps<{ items?: any[]; nameText?: string; single?: boolean }>();
+const ui = useUiStore();
+const entities = useEntitiesStore();
+const topbar = useTopbarStore();
+const canvas = useCanvasStore();
+
+// `metrics`: another screen's bar, for that screen's home page on the overview (app 0.4.0).
+const props = defineProps<{ items: any[]; nameText?: string; single?: boolean; home?: boolean; back?: boolean; metrics?: BarMetrics }>();
 
 const lay = computed(() => {
-  void state.fontsVersion;
-  void state.now;
-  void state.topbarPreviews;
-  const items = props.items || topbarItems();
-  return barLayout(items, barMetrics.value, props.nameText ?? (state.layout?.title || screenText("editor.mockup.home")), topbarView);
+  void ui.fontsVersion;
+  void ui.now;
+  void entities.topbarPreviews;
+  return barLayout(props.items, props.metrics ?? canvas.barMetrics, props.nameText ?? '', topbar.topbarView,
+                   Boolean(props.home) && !props.single, Boolean(props.back) && !props.single);
 });
 const m = computed(() => lay.value.metrics);
 const height = computed(() => (props.single ? Math.round(m.value.text * 1.4) : m.value.top + Math.round(m.value.name * 0.45)));
@@ -27,11 +38,17 @@ const viewBox = computed(() => (props.single
   ? `-2 0 ${Math.max(1, parts.value[0]?.width || 1) + 4} ${height.value}`
   : `0 0 ${m.value.width} ${height.value}`));
 const capMiddle = computed(() => baseline.value + (lay.value.zero.top + lay.value.zero.bottom) / 2);
+// The home key stands on the capitals' baseline of the name, not on the digits of the items: the screens place it
+// that way. Back's chevron sits in the middle of the same slot.
+const nameCap = computed(() => inkOf("H", lay.value.fonts.name));
+const markY = computed(() => baseline.value + nameCap.value.bottom - lay.value.key!.size);
+const backY = computed(() => baseline.value + nameCap.value.bottom - lay.value.key!.ink.bottom);
+const backX = computed(() => (lay.value.key!.size - (lay.value.key!.ink.right - lay.value.key!.ink.left)) / 2 - lay.value.key!.ink.left);
 const name = computed(() => dotted(lay.value.nameText, lay.value.fonts.name, Math.min(lay.value.natural, lay.value.nameRoom)));
-const now = computed(() => new Date(state.now));
+// The clock item's hands at the editor's one clock (model/clock.ts), as long as the screen draws them.
 function hands(d: number) {
-  const n = now.value;
-  return [[(n.getHours() % 12 + n.getMinutes() / 60) * 30, d * 0.24], [n.getMinutes() * 6, d * 0.34]].map(([angle, length]) => {
+  const angles = handAngles(ui.now);
+  return [[angles.hour, d * 0.24], [angles.minute, d * 0.34]].map(([angle, length]) => {
     const rad = (angle * Math.PI) / 180;
     return { x2: length * Math.sin(rad), y2: -length * Math.cos(rad) };
   });
@@ -45,7 +62,9 @@ defineExpose({ lay });
 
 <template>
   <svg :viewBox="viewBox" role="img" :aria-label="single ? t('editor.topbar.live.looks') : t('editor.topbar.aria', { name: lay.nameText })" :style="single ? { width: singleWidth } : undefined">
-    <text v-if="!single" x="0" :y="m.top" fill="#1b1b1b" :style="{ font: lay.fonts.name }">{{ name }}</text>
+    <TesseraMark v-if="lay.key?.mark" x="0" :y="markY" :width="lay.key.size" :height="lay.key.size" />
+    <text v-else-if="lay.key" :x="backX" :y="backY" fill="#46525e" :style="{ font: lay.fonts.icon }">{{ lay.key.glyph }}</text>
+    <text v-if="!single" :x="lay.homeShift" :y="m.top" fill="#1b1b1b" :style="{ font: lay.fonts.name }">{{ name }}</text>
     <g>
       <template v-for="p in parts" :key="p.index">
         <template v-if="p.dial">

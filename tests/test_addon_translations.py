@@ -6,6 +6,7 @@ writes from (backgrounds, direct controls, the alert reference, the icons) say w
 shows that another language reaches the editor through the request's X-ESP-Screens-Language header and the screens
 through Settings -> Language & region, while what the app hands Home Assistant as data stays English.
 """
+from manager_fixtures import with_screen_grid
 import ast
 import asyncio
 import importlib.util
@@ -20,7 +21,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'screen_manager/app'
 sys.path.insert(0, str(APP))
-sys.path.insert(0, str(ROOT / 'tests'))
 import core  # noqa: E402
 import header_bar  # noqa: E402
 import history_card  # noqa: E402
@@ -28,6 +28,7 @@ import i18n  # noqa: E402
 from i18n import REQUEST_LANGUAGE, TRANSLATIONS, english, shown, t  # noqa: E402
 import tile_icons  # noqa: E402
 import updates  # noqa: E402
+from build_queue import BuildQueue  # noqa: E402
 
 HAS_AIOHTTP = importlib.util.find_spec('aiohttp') is not None
 if HAS_AIOHTTP:
@@ -189,8 +190,9 @@ class ScreenWords(unittest.TestCase):
         with Language('addon.screen.'):
             i18n.set_screens('xx', 'point')
             message = history_card.timeline('sensor.status', 24, changes, start, end, timezone.utc, {})
-            # Folded to the letters the screen draws, like every label of the card: the brackets go.
-            self.assertEqual(message['states'][-1][0], 'xx Other')
+            # Folded to the letters the screen draws, like every label of the card: the brackets stay since firmware
+            # 0.36.0 draws them.
+            self.assertEqual(message['states'][-1][0], '[xx] Other')
 
 
 class Updates(unittest.IsolatedAsyncioTestCase):
@@ -204,9 +206,12 @@ class Updates(unittest.IsolatedAsyncioTestCase):
             def profile_names(self):
                 return {'hall.yaml': {'node': 'hall', 'friendly': 'Hall'}}
         class Owner:
+            def preflight_update(self, inbox):
+                pass  # This translation fixture has no stored layout.
             def __init__(self):
                 self.ha, self.firmware = HA(), Firmware()
                 self.firmware.start = start
+                self.build_queue = BuildQueue(self)
             def screen(self, inbox):
                 return {'id': inbox, 'name': 'Hall', 'node': 'hall', 'online': True, 'ip': '10.0.0.5', 'firmware': '0.2.1'}
             def screens(self):
@@ -258,7 +263,7 @@ class Updates(unittest.IsolatedAsyncioTestCase):
 class Editor(unittest.IsolatedAsyncioTestCase):
     async def test_the_editor_gets_the_app_s_texts_in_its_language(self):
         with tempfile.TemporaryDirectory() as tmp, Language('addon.'):
-            manager = Manager(test_scaling.fake_ha(firmware=core.FIRMWARE_VERSION), Path(tmp) / 'screens.json')
+            manager = Manager(with_screen_grid(test_scaling.fake_ha(firmware=core.FIRMWARE_VERSION)), Path(tmp) / 'screens.json')
             xx = {'X-ESP-Screens-Language': 'xx'}
             async with TestClient(TestServer(create_app(manager, True))) as client:
                 full = await (await client.get('/api/inventory', headers=xx)).json()
@@ -281,6 +286,16 @@ class Editor(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(light['screens'][0]['delivery'], '[xx] Saved; waiting for sync')
                 light = await (await client.get('/api/inventory?light=1')).json()
                 self.assertEqual(light['screens'][0]['delivery'], 'Saved; waiting for sync')
+                # Nothing to report only once the layout went out and the screen says it holds it (app 0.2.108): the
+                # editor then shows no delivery line, and a line for anything else.
+                self.assertFalse(light['screens'][0]['in_sync'])
+                manager.status['text.screen'] = i18n.english('addon.status.sent')
+                synced = await (await client.get('/api/inventory?light=1')).json()
+                self.assertTrue(synced['screens'][0]['in_sync'])
+                manager.ha.states['text.screen'] = {'state': 'Layout received'}
+                self.assertFalse((await (await client.get('/api/inventory?light=1')).json())['screens'][0]['in_sync'])
+                manager.ha.states['text.screen'] = {'state': 'Synced'}
+                manager.status['text.screen'] = i18n.english('addon.status.saved')
                 # The live updates: an EventSource sends no headers, so the language comes in the address.
                 async with client.get('/api/events?language=xx') as stream:
                     line = await asyncio.wait_for(stream.content.readline(), 1)
@@ -300,7 +315,7 @@ class Editor(unittest.IsolatedAsyncioTestCase):
             async def call(action, data):
                 ha.calls.append((action, data))
             ha.call = call
-            manager = Manager(ha, Path(tmp) / 'screens.json')
+            manager = Manager(with_screen_grid(ha), Path(tmp) / 'screens.json')
             i18n.set_screens('xx', 'point')
             async with TestClient(TestServer(create_app(manager, True))) as client:
                 csrf = (await (await client.get('/api/inventory?light=1')).json())['csrf']
@@ -314,14 +329,14 @@ class Editor(unittest.IsolatedAsyncioTestCase):
                 answer = await client.post('/api/screens/text.screen/identify', headers={'X-Screen-CSRF': csrf})
                 self.assertEqual(answer.status, 200)
             texts = [(action, data['title'], data['subtitle'], data['button_text']) for action, data in ha.calls]
-            self.assertEqual(texts, [('esphome.office_1_show_alert', 'This is Office 1', 'Identify, from ESP Screens', 'OK'),
-                                     ('esphome.office_1_show_alert', '[xx] This is Office 1', '[xx] Identify, from ESP Screens', '[xx] OK')])
+            self.assertEqual(texts, [('esphome.office_1_show_alert', 'This is Office 1', 'Identify, from Tessera', 'OK'),
+                                     ('esphome.office_1_show_alert', '[xx] This is Office 1', '[xx] Identify, from Tessera', '[xx] OK')])
             i18n.set_screens('en', 'point')
 
     async def test_a_tile_event_answers_home_assistant_in_english(self):
         with tempfile.TemporaryDirectory() as tmp, Language('addon.'):
             ha = test_scaling.fake_ha(firmware=core.FIRMWARE_VERSION)
-            manager = Manager(ha, Path(tmp) / 'screens.json')
+            manager = Manager(with_screen_grid(ha), Path(tmp) / 'screens.json')
             i18n.set_screens('xx', 'point')
             with self.assertRaises(ValueError) as caught:
                 await manager.tile_event('esp_screens_add_tile', {'entity': 'foo.bar'})

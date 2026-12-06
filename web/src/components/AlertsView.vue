@@ -1,117 +1,72 @@
 <script setup lang="ts">
-// Alerts: the cheatsheet for esphome.<node>_show_alert, built from the inventory.
-import { computed, reactive, ref } from "vue";
+// Alerts, a part of Events (EventsView): one big way in, the wizard that builds an alert's automation and puts it into
+// Home Assistant (AlertWizard), the alert automations of Tessera under it, then the cheatsheet for writing one by hand
+// (esphome.<node>_show_alert and the event for every screen), built from the inventory; its YAML is model/alert-yaml.ts.
+import { computed, ref } from "vue";
 import { t } from "../i18n";
-import { versionAtLeast } from "../model/layout";
+import { actionYaml, allScreensYaml, choiceYaml, limitText, oneScreenYaml, screenValue, waitYaml, type AlertReference } from "../model/alert-yaml";
+import { iconGroupsMatching } from "../model/search";
 import { glyph } from "../model/topbar";
-import { canAlert, copyText, firmwareVersion, go, sendTestAlert, state } from "../store";
+import type { IconInfo } from "../types";
+import { useAutomations } from "../composables/useAutomations";
+import AlertWizard from "./events/AlertWizard.vue";
+import AutomationList from "./events/AutomationList.vue";
+import SoundPicker from "./sounds/SoundPicker.vue";
+import Icon from "./ui/Icon.vue";
+import { useUiStore } from "../stores/ui";
+import { useScreenStore } from "../stores/screen";
+import { useInventoryStore } from "../stores/inventory";
 
-const alerts = computed(() => state.inventory.alerts);
-// Try it: the same seven fields an automation sends, to one screen or to all of them. The example is the doorbell, in
-// the editor's language; the YAML examples below stay as code.
-const tryForm = reactive({
-  screen: "all", title: t("editor.alerts.example.title"), subtitle: t("editor.alerts.example.subtitle"), icon: "doorbell", color: "orange",
-  button_text: t("editor.alerts.example.button"), timeout: 30, flash: true,
-});
-const trying = ref(false);
-const tryResult = ref("");
-const readyScreens = computed(() => state.inventory.screens.filter((s) => canAlert(s) && s.online));
-async function tryAlert() {
-  trying.value = true;
-  tryResult.value = "";
-  try {
-    const { screen, ...data } = tryForm;
-    const result = await sendTestAlert(screen, data);
-    const name = state.inventory.screens.find((s) => s.id === screen)?.name;
-    const sent = screen === "all"
-      ? t("editor.alerts.try.sent_all", result.sent)
-      : name ? t("editor.alerts.try.sent_to", { name }) : t("editor.alerts.try.sent_one");
-    tryResult.value = result.sent
-      ? [sent, result.skipped ? t("editor.alerts.try.skipped", result.skipped) : "",
-         result.unusable?.length ? t("editor.alerts.try.left_empty", { fields: result.unusable.join(", ") }) : ""].filter(Boolean).join(" ")
-      : t("editor.alerts.try.nothing", { version: alerts.value?.min_firmware || "0.2.31" });
-  } catch (e: any) {
-    tryResult.value = e.message;
-  } finally {
-    trying.value = false;
-  }
-}
-const icons = computed(() => state.inventory.icons);
+const ui = useUiStore();
+const scr = useScreenStore();
+const inv = useInventoryStore();
+
+const alerts = computed(() => inv.inventory.alerts);
+const reference = computed(() => alerts.value as AlertReference | undefined);
+const physicalScreens = computed(() => inv.inventory.screens.filter(s => !s.virtual));
+const icons = computed(() => inv.inventory.icons);
 const exampleAction = ref("");
 const iconQuery = ref("");
-const yamlString = (text: unknown) => `"${String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-const fieldValue = (f: any) => f.type === "string" ? (/^[a-z][a-z0-9-]*$/.test(f.example) ? f.example : yamlString(f.example)) : f.example === true ? "true" : f.example === false ? "false" : String(f.example);
-const screensWithAction = computed(() => state.inventory.screens.filter((s) => s.alert_action));
+const screensWithAction = computed(() => physicalScreens.value.filter((s) => s.alert_action));
 const chosenAction = computed(() => exampleAction.value || screensWithAction.value[0]?.alert_action || "");
-const exampleYaml = computed(() => {
-  const lines = (alerts.value?.fields || []).map((f: any) => `  ${f.name}: ${fieldValue(f)}`);
-  return `action: ${chosenAction.value || "esphome.<device_name>_show_alert"}\ndata:\n${lines.join("\n")}`;
-});
-// The doorbell example in the editor's language: the fields' own examples, and two lines of its own.
-const example = (name: string, fallback: string) => yamlString((alerts.value?.fields || []).find((f: any) => f.name === name)?.example || fallback);
-const waitYaml = computed(() => [
-  `# ${t("editor.alerts.wait_yaml.comment")}`,
-  `actions:`,
-  `  - action: ${chosenAction.value || "esphome.<device_name>_show_alert"}`,
-  `    data:`,
-  `      title: ${example("title", "Someone is at the door")}`,
-  `      subtitle: ${example("subtitle", "Door 3, back")}`,
-  `      icon: doorbell`,
-  `      color: orange`,
-  `      button_text: ${example("button_text", "Coming")}`,
-  `      timeout: 0`,
-  `      flash: true`,
-  `  - wait_for_trigger:`,
-  `      - trigger: event`,
-  `        event_type: ${alerts.value?.event || "esphome.screen_alert"}`,
-  `        event_data:`,
-  `          action: ok`,
-  `    timeout: "00:05:00"`,
-  `  - if:`,
-  `      - condition: template`,
-  `        value_template: "{{ wait.trigger is not none }}"`,
-  `    then:`,
-  `      - action: notify.notify`,
-  `        data:`,
-  `          message: ${yamlString(t("editor.alerts.wait_yaml.message"))}`,
-].join("\n"));
+const exampleYaml = computed(() => actionYaml(reference.value, chosenAction.value));
+const waitExample = computed(() => waitYaml(reference.value, chosenAction.value));
 // One event for every screen (app 0.2.45): an action for "Edit in YAML" of the Event action.
-const allYaml = computed(() => {
-  const lines = (alerts.value?.fields || []).map((f: any) => `  ${f.name}: ${fieldValue(f)}`);
-  const camera = alerts.value?.camera;
-  if (camera) lines.push(`  # ${camera.name}: ${camera.example}   # a Guition shows its picture on the card`);
-  return `event: ${alerts.value?.broadcast?.show || "esp_screens_show_alert"}\nevent_data:\n${lines.join("\n")}`;
+const allYaml = computed(() => allScreensYaml(reference.value));
+// One screen through the same event (app 0.2.133); the example starts at the screen that is open in the editor, else the
+// first in the list.
+const oneScreenId = ref("");
+const oneScreen = computed(() => {
+  const [first] = physicalScreens.value;
+  return physicalScreens.value.find((s) => s.id === (oneScreenId.value || scr.selected)) || first;
 });
-const iconGroups = computed(() => {
-  if (!alerts.value || !icons.value) return [];
-  const query = iconQuery.value.trim().toLowerCase();
-  const all = [...icons.value.groups, { label: t("editor.alerts.icons.extra"), icons: alerts.value.extra_icons }];
-  return all.map((group) => ({ label: group.label, icons: group.icons.filter((i: any) => !query || i.name.includes(query) || (i.label || "").toLowerCase().includes(query)) })).filter((g) => g.icons.length);
-});
+const oneYaml = computed(() => oneScreenYaml(reference.value, oneScreen.value));
+// Two buttons (firmware 0.3.3+): the event with a second button, its colours and its action, as an automation writes it.
+const twoButtonsYaml = computed(() => choiceYaml(reference.value));
+// The icons the screens have, and the few more an alert takes, as the tile's icon picker searches them.
+const iconGroups = computed(() => alerts.value && icons.value
+  ? iconGroupsMatching<IconInfo>([...icons.value.groups, { label: t("editor.alerts.icons.extra"), icons: alerts.value.extra_icons }], iconQuery.value) : []);
 const doorbell = computed(() => alerts.value?.suggested_icons?.find((i: any) => i.name === "doorbell"));
 const orange = computed(() => alerts.value?.colors?.find((c: any) => c.name === "orange"));
 // A field's type in words (editor.alerts.fields.types); another type shows as it is.
 const typeName = (type: string) => (["string", "int", "bool"].includes(type) ? t(`editor.alerts.fields.types.${type}`) : type);
 function jump(id: string) { document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+const automations = useAutomations("alert");
+const wizard = ref(false);
 // The sections by id; each one's name in the bar is editor.alerts.nav.<the id without "alerts-">.
-const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", "alerts-fields", "alerts-icons", "alerts-colors", "alerts-behaviour", "alerts-events", "alerts-tips"];
+const sections = ["alerts-screens", "alerts-howto", "alerts-all", "alerts-one", "alerts-choice", "alerts-fields", "alerts-icons", "alerts-colors", "alerts-behaviour", "alerts-events", "alerts-tips"];
 </script>
 
 <template>
-  <div class="panel wide alerts" id="alerts-dialog">
-    <div class="panel-head">
-      <div class="tx">
-        <span class="eyebrow">{{ t("editor.alerts.eyebrow") }}</span>
-        <h1>{{ t("editor.alerts.title") }}</h1>
-        <i18n-t keypath="editor.alerts.intro" tag="p" scope="global">
-          <template #action><code>show_alert</code></template>
-        </i18n-t>
-      </div>
-      <button type="button" class="btn quiet" id="close-alerts" @click="go('')">{{ t("editor.common.back") }}</button>
-    </div>
+  <div class="alerts" id="alerts-dialog">
     <p v-if="!alerts" class="hint">{{ t("editor.alerts.loading") }}</p>
     <template v-else>
-      <div class="alert-hero">
+      <div class="card event-create" id="alerts-create">
+        <div class="event-create-text">
+          <h2>{{ t("editor.alerts.hero.title") }}</h2>
+          <p>{{ t("editor.alerts.hero.text") }}</p>
+          <button type="button" class="btn primary event-create-button" id="alert-wizard-open" @click="wizard = true"><Icon name="plus" />{{ t("editor.alerts.hero.create") }}</button>
+        </div>
         <div class="alert-mock" id="alert-mock" aria-hidden="true">
           <div class="alert-mock-card" :style="orange ? { background: orange.color } : undefined">
             <span class="mdi alert-mock-icon" id="alert-mock-icon">{{ doorbell ? glyph(doorbell.cp) : "" }}</span>
@@ -120,53 +75,45 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
             <span class="fake" id="alert-mock-button">{{ t("editor.alerts.example.button") }}</span>
           </div>
         </div>
+      </div>
+      <section class="card" id="alerts-automations">
+        <h2>{{ t("editor.events.install.listed") }}</h2>
+        <AutomationList :listed="automations.listed.value" :empty="t('editor.alerts.hero.empty')" :refresh="automations.refresh" :remove="automations.remove" />
+      </section>
+      <AlertWizard v-model:open="wizard" :save="automations.save" />
+      <div class="alerts-reference">
+        <h2>{{ t("editor.alerts.reference") }}</h2>
+        <i18n-t keypath="editor.alerts.intro" tag="p" class="events-intro" scope="global">
+          <template #action><code>show_alert</code></template>
+        </i18n-t>
         <nav class="alerts-nav" :aria-label="t('editor.alerts.sections')">
           <button v-for="id in sections" :key="id" type="button" :data-jump="id" @click="jump(id)">{{ t(`editor.alerts.nav.${id.slice("alerts-".length)}`) }}</button>
         </nav>
       </div>
-      <section id="alerts-try" class="card">
-        <h2>{{ t("editor.alerts.nav.try") }}</h2>
-        <p>{{ t("editor.alerts.try.text") }}</p>
-        <form class="try-grid" @submit.prevent="tryAlert">
-          <div class="field"><label class="f-label" for="try-screen">{{ t("editor.alerts.try.screen") }}</label>
-            <select id="try-screen" v-model="tryForm.screen">
-              <option value="all">{{ t("editor.alerts.try.all", { ready: readyScreens.length }) }}</option>
-              <option v-for="screen in state.inventory.screens" :key="screen.id" :value="screen.id" :disabled="!canAlert(screen) || !screen.online">{{ canAlert(screen) && screen.online ? screen.name : t("editor.alerts.try.not_ready", { name: screen.name }) }}</option>
-            </select></div>
-          <div class="field"><label class="f-label" for="try-title">{{ t("editor.alerts.try.title") }}</label><input id="try-title" v-model="tryForm.title" maxlength="64" /></div>
-          <div class="field"><label class="f-label" for="try-subtitle">{{ t("editor.alerts.try.subtitle") }}</label><input id="try-subtitle" v-model="tryForm.subtitle" maxlength="240" /></div>
-          <div class="field"><label class="f-label" for="try-icon">{{ t("editor.alerts.try.icon") }}</label><input id="try-icon" v-model="tryForm.icon" list="try-icons" placeholder="doorbell" />
-            <datalist id="try-icons"><option v-for="icon in alerts.suggested_icons" :key="icon.name" :value="icon.name">{{ icon.label || icon.name }}</option></datalist></div>
-          <div class="field"><label class="f-label" for="try-color">{{ t("editor.alerts.try.color") }}</label>
-            <select id="try-color" v-model="tryForm.color"><option value="">{{ t("editor.alerts.white") }}</option><option v-for="colour in alerts.colors" :key="colour.name" :value="colour.name">{{ colour.label }}</option></select></div>
-          <div class="field"><label class="f-label" for="try-button">{{ t("editor.alerts.try.button") }}</label><input id="try-button" v-model="tryForm.button_text" maxlength="16" /></div>
-          <div class="field"><label class="f-label" for="try-timeout">{{ t("editor.alerts.try.timeout") }}</label><input id="try-timeout" v-model.number="tryForm.timeout" type="number" min="0" max="86400" /></div>
-          <label class="check field"><input type="checkbox" id="try-flash" v-model="tryForm.flash" /><span>{{ t("editor.alerts.try.flash") }}<small>{{ t("editor.alerts.try.flash_hint") }}</small></span></label>
-          <div class="actions field wide">
-            <button type="submit" class="btn primary" id="try-send" :disabled="trying || !readyScreens.length">{{ trying ? t("editor.alerts.try.sending") : t("editor.alerts.try.send") }}</button>
-            <span class="status-line" id="try-result" role="status">{{ tryResult }}</span>
-          </div>
-        </form>
-      </section>
+      <SoundPicker kind="alert" />
       <section id="alerts-screens" class="card">
         <h2>{{ t("editor.alerts.nav.screens") }}</h2>
         <i18n-t keypath="editor.alerts.screens.text" tag="p" scope="global">
           <template #version><code id="alerts-min-firmware">{{ alerts.min_firmware }}</code></template>
         </i18n-t>
         <div id="alerts-screen-list" class="options">
-          <p v-if="!state.inventory.screens.length" class="hint">{{ t("editor.alerts.screens.none") }}</p>
-          <div v-for="screen in state.inventory.screens" :key="screen.id" class="alert-screen">
+          <p v-if="!physicalScreens.length" class="hint">{{ t("editor.alerts.screens.none") }}</p>
+          <div v-for="screen in physicalScreens" :key="screen.id" class="alert-screen">
             <div class="alert-screen-head">
               <strong>{{ screen.name }}</strong>
-              <span class="chip" :class="versionAtLeast(firmwareVersion(screen), alerts.min_firmware) && screen.alert_action ? 'good' : 'update'">
-                {{ versionAtLeast(firmwareVersion(screen), alerts.min_firmware) && screen.alert_action
+              <span class="chip" :class="scr.canAlert(screen) ? 'good' : 'update'">
+                {{ scr.canAlert(screen)
                   ? t("editor.alerts.screens.ready", { version: screen.firmware })
                   : screen.alert_action ? t("editor.alerts.screens.update", { version: screen.firmware || t("editor.common.unknown") }) : t("editor.alerts.screens.unknown") }}
               </span>
             </div>
             <div v-for="[label, action] in [[t('editor.alerts.screens.show'), screen.alert_action], [t('editor.alerts.screens.dismiss'), screen.dismiss_action]]" :key="label" class="copy-line">
               <span class="copy-label">{{ label }}</span><code>{{ action || "esphome.<device_name>_show_alert" }}</code>
-              <button v-if="action" type="button" class="btn quiet mini" @click="copyText(action!, undefined, 'action_name')">{{ t("editor.common.copy") }}</button>
+              <button v-if="action" type="button" class="btn quiet mini" @click="ui.copyText(action!, undefined, 'action_name')">{{ t("editor.common.copy") }}</button>
+            </div>
+            <div class="copy-line alert-screen-value">
+              <span class="copy-label">{{ t("editor.alerts.one.value") }}</span><code>{{ screenValue(screen) }}</code>
+              <button type="button" class="btn quiet mini" @click="ui.copyText(screenValue(screen), undefined, 'screen_name')">{{ t("editor.common.copy") }}</button>
             </div>
           </div>
         </div>
@@ -197,7 +144,7 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
         </div>
         <div class="copy-line">
           <pre id="alerts-example">{{ exampleYaml }}</pre>
-          <button type="button" class="btn quiet mini" id="alerts-example-copy" @click="copyText(exampleYaml, undefined, 'yaml')">{{ t("editor.alerts.copy_yaml") }}</button>
+          <button type="button" class="btn quiet mini" id="alerts-example-copy" @click="ui.copyText(exampleYaml, undefined, 'yaml')">{{ t("editor.alerts.copy_yaml") }}</button>
         </div>
       </section>
       <section id="alerts-all" class="card">
@@ -210,8 +157,64 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
         </i18n-t>
         <div class="copy-line">
           <pre id="alerts-all-example">{{ allYaml }}</pre>
-          <button type="button" class="btn quiet mini" id="alerts-all-copy" @click="copyText(allYaml, undefined, 'yaml')">{{ t("editor.alerts.copy_yaml") }}</button>
+          <button type="button" class="btn quiet mini" id="alerts-all-copy" @click="ui.copyText(allYaml, undefined, 'yaml')">{{ t("editor.alerts.copy_yaml") }}</button>
         </div>
+      </section>
+      <section id="alerts-one" class="card">
+        <h2>{{ t("editor.alerts.one.title") }}</h2>
+        <i18n-t keypath="editor.alerts.one.text" tag="p" scope="global">
+          <template #screen><code>screen:</code></template>
+          <template #camera><code>camera</code></template>
+          <template #action><code>action</code></template>
+        </i18n-t>
+        <div class="table-scroll">
+          <table id="alerts-one-table">
+            <tr><th>{{ t("editor.alerts.one.value") }}</th><th>{{ t("editor.alerts.one.name") }}</th><th>{{ t("editor.alerts.one.room") }}</th><th>{{ t("editor.alerts.one.picture") }}</th></tr>
+            <tr v-for="screen in physicalScreens" :key="screen.id">
+              <td><span class="copy-line"><code>{{ screenValue(screen) }}</code>
+                <button type="button" class="btn quiet mini" @click="ui.copyText(screenValue(screen), undefined, 'screen_name')">{{ t("editor.common.copy") }}</button></span></td>
+              <td>{{ screen.name }}</td>
+              <td>{{ screen.area || "—" }}</td>
+              <td>{{ screen.pictures ? t("editor.alerts.one.picture_yes") : t("editor.alerts.one.picture_no") }}</td>
+            </tr>
+            <tr v-if="!physicalScreens.length"><td colspan="4" class="hint">{{ t("editor.alerts.one.none") }}</td></tr>
+          </table>
+        </div>
+        <i18n-t keypath="editor.alerts.one.more" tag="p" scope="global">
+          <template #list><code>screen: [{{ physicalScreens.slice(0, 2).map(screenValue).join(", ") || "kitchen-screen, hallway" }}]</code></template>
+        </i18n-t>
+        <div v-if="physicalScreens.length" class="field">
+          <label class="f-label" for="alerts-one-screen">{{ t("editor.alerts.howto.example_for") }}</label>
+          <select id="alerts-one-screen" :value="oneScreen?.id" style="max-width: 360px" @change="oneScreenId = ($event.target as HTMLSelectElement).value">
+            <option v-for="screen in physicalScreens" :key="screen.id" :value="screen.id">{{ screen.name }}</option>
+          </select>
+        </div>
+        <div class="copy-line">
+          <pre id="alerts-one-example">{{ oneYaml }}</pre>
+          <button type="button" class="btn quiet mini" id="alerts-one-copy" @click="ui.copyText(oneYaml, undefined, 'yaml')">{{ t("editor.alerts.copy_yaml") }}</button>
+        </div>
+      </section>
+      <section v-if="alerts.choice" id="alerts-choice" class="card">
+        <h2>{{ t("editor.alerts.choice.title") }}</h2>
+        <i18n-t keypath="editor.alerts.choice.text" tag="p" scope="global">
+          <template #button2_text><code>button2_text</code></template>
+          <template #button_color><code>button_color</code></template>
+          <template #button2_color><code>button2_color</code></template>
+        </i18n-t>
+        <i18n-t keypath="editor.alerts.choice.event" tag="p" scope="global">
+          <template #button2_action><code>button2_action</code></template>
+          <template #button2_data><code>button2_data</code></template>
+          <template #action><code>action</code></template>
+          <template #version>{{ alerts.choice.min_firmware }}</template>
+        </i18n-t>
+        <div class="copy-line">
+          <pre id="alerts-choice-example">{{ twoButtonsYaml }}</pre>
+          <button type="button" class="btn quiet mini" id="alerts-choice-copy" @click="ui.copyText(twoButtonsYaml, undefined, 'yaml')">{{ t("editor.alerts.copy_yaml") }}</button>
+        </div>
+        <i18n-t keypath="editor.alerts.choice.direct" tag="p" scope="global">
+          <template #choice><code>esphome.&lt;device_name&gt;_{{ alerts.choice.action }}</code></template>
+          <template #ending><code>action: button2</code></template>
+        </i18n-t>
       </section>
       <section id="alerts-fields" class="card">
         <h2>{{ t("editor.alerts.nav.fields") }}</h2>
@@ -224,7 +227,21 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
               <td>{{ typeName(field.type) }}</td>
               <td>{{ field.help }}</td>
               <td><code>{{ typeof field.example === "string" ? field.example : String(field.example) }}</code></td>
-              <td>{{ alerts.limits.cyd[field.name] ? t("editor.alerts.fields.bytes", { cyd: alerts.limits.cyd[field.name], guition: alerts.limits.guition[field.name] }) : field.type === "int" ? t("editor.alerts.fields.seconds") : "—" }}</td>
+              <td>{{ limitText(reference, field.name) || (field.type === "int" ? t("editor.alerts.fields.seconds") : "—") }}</td>
+            </tr>
+            <tr v-for="field in alerts.choice?.fields || []" :key="field.name">
+              <td><code>{{ field.name }}</code><small>{{ field.label }}</small></td>
+              <td>{{ typeName(field.type) }}</td>
+              <td>{{ field.help }}</td>
+              <td><code>{{ field.example }}</code></td>
+              <td>{{ field.name === "button2_text" ? limitText(reference, "button_text") : "—" }}</td>
+            </tr>
+            <tr v-if="alerts.choice?.action2">
+              <td><code>{{ alerts.choice.action2.name }}</code><small>{{ alerts.choice.action2.label }}</small></td>
+              <td>{{ t("editor.alerts.fields.types.string") }}</td>
+              <td>{{ alerts.choice.action2.help }}</td>
+              <td><code>{{ alerts.choice.action2.example }}</code></td>
+              <td>—</td>
             </tr>
             <tr v-if="alerts.camera">
               <td><code>{{ alerts.camera.name }}</code><small>{{ alerts.camera.label }}</small></td>
@@ -232,6 +249,13 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
               <td>{{ alerts.camera.help }}</td>
               <td><code>{{ alerts.camera.example }}</code></td>
               <td>{{ t("editor.alerts.fields.camera_limit") }}</td>
+            </tr>
+            <tr v-if="alerts.screen">
+              <td><code>{{ alerts.screen.name }}</code><small>{{ alerts.screen.label }}</small></td>
+              <td>{{ t("editor.alerts.fields.types.string") }}</td>
+              <td>{{ alerts.screen.help }}</td>
+              <td><code>{{ oneScreen ? screenValue(oneScreen) : alerts.screen.example }}</code></td>
+              <td>{{ t("editor.alerts.fields.screen_limit") }}</td>
             </tr>
           </table>
         </div>
@@ -246,7 +270,7 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
         </i18n-t>
         <p class="subhead">{{ t("editor.alerts.icons.handy") }}</p>
         <div class="chips" id="alerts-suggested">
-          <button v-for="icon in alerts.suggested_icons" :key="icon.name" type="button" class="chip" @click="copyText(icon.name, undefined, 'icon_name')"><span class="mdi">{{ glyph(icon.cp) }}</span><code>{{ icon.name }}</code></button>
+          <button v-for="icon in alerts.suggested_icons" :key="icon.name" type="button" class="chip" @click="ui.copyText(icon.name, undefined, 'icon_name')"><span class="mdi">{{ glyph(icon.cp) }}</span><code>{{ icon.name }}</code></button>
         </div>
         <div class="field">
           <label class="f-label" for="alerts-icon-search">{{ t("editor.alerts.icons.search_label") }}</label>
@@ -256,7 +280,7 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
           <div v-for="group in iconGroups" :key="group.label" class="field">
             <p class="subhead">{{ group.label }} · {{ group.icons.length }}</p>
             <div class="alert-icon-grid">
-              <button v-for="icon in group.icons" :key="icon.name" type="button" class="alert-icon" :title="t('editor.alerts.icons.copy', { name: icon.name })" @click="copyText(icon.name, undefined, 'icon_name')">
+              <button v-for="icon in group.icons" :key="icon.name" type="button" class="alert-icon" :title="t('editor.alerts.icons.copy', { name: icon.name })" @click="ui.copyText(icon.name, undefined, 'icon_name')">
                 <span class="mdi">{{ glyph(icon.cp) }}</span><code>{{ icon.name }}</code><small v-if="icon.label">{{ icon.label }}</small>
               </button>
             </div>
@@ -270,8 +294,8 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
           <template #field><code>color</code></template>
         </i18n-t>
         <div class="swatches" id="alerts-swatches">
-          <button type="button" class="swatch" @click="copyText('', undefined, 'empty_color')"><i style="background: #ffffff"></i><span><code>empty</code><small>{{ t("editor.alerts.white") }}</small></span></button>
-          <button v-for="colour in alerts.colors" :key="colour.name" type="button" class="swatch" @click="copyText(colour.name, undefined, 'color_name')"><i :style="{ background: colour.color }"></i><span><code>{{ colour.name }}</code><small>{{ colour.label }} · {{ colour.color }}</small></span></button>
+          <button type="button" class="swatch" @click="ui.copyText('', undefined, 'empty_color')"><i style="background: #ffffff"></i><span><code>empty</code><small>{{ t("editor.alerts.white") }}</small></span></button>
+          <button v-for="colour in alerts.colors" :key="colour.name" type="button" class="swatch" @click="ui.copyText(colour.name, undefined, 'color_name')"><i :style="{ background: colour.color }"></i><span><code>{{ colour.name }}</code><small>{{ colour.label }} · {{ colour.color }}</small></span></button>
         </div>
       </section>
       <section id="alerts-behaviour" class="card">
@@ -322,8 +346,8 @@ const sections = ["alerts-try", "alerts-screens", "alerts-howto", "alerts-all", 
         </div>
         <p class="subhead">{{ t("editor.alerts.events.wait") }}</p>
         <div class="copy-line">
-          <pre id="alerts-wait-example">{{ waitYaml }}</pre>
-          <button type="button" class="btn quiet mini" id="alerts-wait-copy" @click="copyText(waitYaml, undefined, 'yaml')">{{ t("editor.alerts.copy_yaml") }}</button>
+          <pre id="alerts-wait-example">{{ waitExample }}</pre>
+          <button type="button" class="btn quiet mini" id="alerts-wait-copy" @click="ui.copyText(waitExample, undefined, 'yaml')">{{ t("editor.alerts.copy_yaml") }}</button>
         </div>
       </section>
       <section id="alerts-tips" class="card">

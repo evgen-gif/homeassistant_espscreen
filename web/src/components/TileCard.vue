@@ -1,193 +1,146 @@
 <script setup lang="ts">
-// A card on the mockup, drawn with what Home Assistant reports right now. A placeholder is the tile being
-// dragged, drawn where it will land.
+// A card on the mockup, drawn with what Home Assistant reports right now. A placeholder is the tile being dragged, drawn
+// where it will land. What the card is and writes comes from useTileCard (model/tile-face.ts, model/tile-text.ts); this
+// is the card itself, where it stands, what a click and the keys do to it, and the face the screen gives it
+// (components/tile/).
 import { computed, nextTick } from "vue";
 import { vDrag } from "../drag";
-import { numberText, t, te } from "../i18n";
-import { COLUMNS, displayName, effectiveControls, isFull, isWide, pageOf, pageTarget, SLOTS_PER_PAGE } from "../model/layout";
-import { clockText, glyph } from "../model/topbar";
-import { clock24, entityName, isSelected, liveOf, numberMarks, openTile, placeTile, removeTile, screenBuiltinName, screenText, state, tileIconCp, unitSuffix } from "../store";
-import type { Tile } from "../types";
+import { t } from "../i18n";
+import { useTileCard, type TileCardProps } from "../composables/useTileCard";
+import TileResize from "./TileResize.vue";
+import TileBedside from "./tile/TileBedside.vue";
+import TileClockFace from "./tile/TileClockFace.vue";
+import TileEnergy from "./tile/TileEnergy.vue";
+import TileLine from "./tile/TileLine.vue";
+import TileMeter from "./tile/TileMeter.vue";
+import TileText from "./tile/TileText.vue";
+import TileTodo from "./tile/TileTodo.vue";
+import TilePicture from "./tile/TilePicture.vue";
+import TilePlugin from "./tile/TilePlugin.vue";
+import TileRoundKey from "./tile/TileRoundKey.vue";
+import TileTall from "./tile/TileTall.vue";
+import TileVacuum from "./tile/TileVacuum.vue";
+import TileWatch from "./tile/TileWatch.vue";
+import { useUiStore } from "../stores/ui";
+import { placeTile, removeTile } from "../editor/tiles";
+import { useDocumentStore } from "../stores/document";
+import { useInspectorStore } from "../stores/inspector";
+import { PLAIN_GRID, useSectionGrid } from "../composables/useSectionGrid";
+import { glassMargins, OTHER_LOOK } from "../model/sections";
+import theme from "virtual:esp-screens-theme";
 
-const props = defineProps<{ tile: Tile; slot: number; placeholder?: boolean }>();
-// A built-in card is named as the screens name it, in their language (app 0.2.90).
-const name = computed(() => props.tile.name || (domain.value === "screen" && screenBuiltinName(props.tile.entity)) || entityName(props.tile.entity));
-const full = computed(() => isFull(props.tile));
-const wide = computed(() => isWide(props.tile) && !full.value);
-const goesTo = computed(() => pageTarget(props.tile.entity));
-const background = computed(() => state.inventory.backgrounds?.[props.tile.options?.background || ""]?.color);
-const bare = computed(() => props.tile.options?.background === "none");
-const display = computed(() => props.tile.options?.display || "standard");
-const note = computed(() => (display.value !== "standard" ? displayName(display.value) : ""));
-const controls = computed(() => effectiveControls(props.tile, state.inventory));
-const domain = computed(() => props.tile.entity.split(".")[0]);
-const cp = computed(() => state.inventory.icons?.controls || {});
-const key = (n: string) => (cp.value[n] ? glyph(cp.value[n]) : "");
-const chosen = computed(() => isSelected(props.tile) && state.inspector?.kind === "tile");
-const live = computed(() => !props.placeholder && state.layout?.tiles.includes(props.tile));
-const label = computed(() => t("editor.tile_card.label", { name: name.value, slot: (props.slot % SLOTS_PER_PAGE) + 1, page: pageOf(props.slot) + 1 }));
-const now = computed(() => new Date(state.now));
-const hourAngle = computed(() => (now.value.getHours() % 12 + now.value.getMinutes() / 60) * 30);
-const minuteAngle = computed(() => now.value.getMinutes() * 6);
+const ui = useUiStore();
+const doc = useDocumentStore();
+const insp = useInspectorStore();
 
-// ---- Live values ----
-const current = computed(() => (domain.value === "screen" ? null : liveOf(props.tile.entity)));
-const gone = computed(() => !current.value || ["unavailable", "unknown", ""].includes(current.value.state));
-const on = computed(() => Boolean(current.value) && !gone.value && current.value!.state !== "off" && current.value!.state !== "closed" && current.value!.state !== "standby" && current.value!.state !== "idle" && current.value!.state !== "docked");
-const isOn = computed(() => ["light", "switch", "input_boolean", "fan"].includes(domain.value) && current.value?.state === "on");
-const unit = computed(() => current.value?.a?.unit_of_measurement as string | undefined);
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).replace(/_/g, " ");
-// Numbers as the screens write them, "1,234.5" or "1.234,5" (app 0.2.90): a state only with a unit, or of an entity
-// that is a number itself, as the firmware does (value_text); an id-like "1234" without a unit stays as it is.
-const num = (value: unknown) => numberText(value as string | number, numberMarks.value);
-const NUMERIC = ["number", "input_number", "counter"];
-const value = (state: string) => (unit.value || NUMERIC.includes(domain.value) ? `${num(state)}${unitSuffix(unit.value)}` : state);
-// The screens' own words for a state where Home Assistant hands us none (screen.ha, Home Assistant's words in the
-// screens' language, app 0.2.90): a binary sensor's by its device class, on and off, and the states of the domains
-// the screen names itself. A weather's windy-variant is windy there too.
-const HA_WORDS: Record<string, string> = { climate: "climate", cover: "cover", media_player: "media", person: "person", sun: "sun", vacuum: "vacuum", weather: "weather" };
-function haWord(c: { state: string; a: Record<string, any> }) {
-  const key = (path: string) => (te(`screen.ha.${path}`) ? screenText(`screen.ha.${path}`) : "");
-  const value = c.state === "windy-variant" ? "windy" : c.state.replace(/-/g, "_");
-  if (domain.value === "binary_sensor" && ["on", "off"].includes(value)) return key(`binary.${c.a?.device_class}_${value}`) || key(value);
-  if (HA_WORDS[domain.value]) return key(`${HA_WORDS[domain.value]}.${value}`) || (["on", "off"].includes(value) ? key(value) : "");
-  return ["on", "off"].includes(value) ? key(value) : "";
+const props = defineProps<TileCardProps>();
+const emit = defineEmits<{ navigate: [tileId: string] }>();
+const card = useTileCard(props);
+const kind = computed(() => card.face.kind);
+const CLOCKS = ["analog", "dial", "flip-wide", "flip", "digital"];
+
+// ⌘, Ctrl or Shift with a click takes the card into the tiles chosen together, or out of them (Keynote, the Finder).
+function activate(e?: MouseEvent | KeyboardEvent) {
+  if (props.preview) { if (card.goesTo && props.tile.id) emit("navigate", props.tile.id); }
+  else if (card.live && e && (e.metaKey || e.ctrlKey || e.shiftKey) && props.tile.in === undefined) insp.toggleTile(props.tile);
+  else if (card.live) insp.openTile(props.tile);
 }
-// A scene, script or button has no state worth a word: its state is the moment it last ran.
-const NO_STATUS = ["scene", "script", "button", "input_button"];
-// The text under the name: Home Assistant's word where it has one, the value with its unit for a sensor.
-const status = computed(() => {
-  const c = current.value;
-  if (!c || NO_STATUS.includes(domain.value)) return note.value;
-  if (gone.value) return screenText(c.state === "unknown" ? "editor.mockup.unknown" : "screen.ha.unavailable");
-  const a = c.a || {};
-  const word = c.word || haWord(c) || capital(c.state);
-  if (domain.value === "climate") return `${a.current_temperature !== undefined ? `${num(a.current_temperature)}° · ` : ""}${word}`;
-  if (domain.value === "weather") return `${word}${a.temperature !== undefined ? ` · ${num(a.temperature)}°` : ""}`;
-  if (domain.value === "cover" && a.current_position !== undefined && a.current_position > 0 && a.current_position < 100) return `${word} · ${a.current_position}${unitSuffix("%")}`;
-  if (domain.value === "media_player" && a.media_title) return `${word} · ${a.media_title}`;
-  if (domain.value === "sensor" || NUMERIC.includes(domain.value)) return value(c.state);
-  return word;
+// A double click on the name on the card goes to its Name field, as renaming a file in the Finder starts on its name.
+// The first click draws the card as chosen, which may draw its name anew: what is under the pointer now says where it was.
+const NAMES = ".nm, .camera-name, .plugin-live-title, .plugin-face-words b";
+function renameFrom(e: MouseEvent) {
+  const under = (e.target as HTMLElement | null)?.closest?.(NAMES) || document.elementFromPoint?.(e.clientX, e.clientY)?.closest(NAMES);
+  if (props.preview || !card.live || !under) return;
+  e.preventDefault();
+  insp.renameTile(props.tile);
+}
+const label = computed(() => t("editor.tile_card.label", { name: card.texts.name, slot: (props.at % card.grid.slots) + 1, page: Math.floor(props.at / card.grid.slots) + 1 }));
+// The remove key's words, said again only when the name changes, not each time the card is drawn.
+const removeText = computed(() => t("editor.tile_card.remove"));
+const removeLabel = computed(() => t("editor.tile_card.remove_named", { name: card.texts.name }));
+// Focus, a tap and a drag: a card of the editor's own layout; in the preview a tile that opens a page.
+const reachable = computed(() => !card.foreign && (props.preview ? Boolean(card.goesTo) : card.live));
+const classes = computed(() => {
+  const face = card.face;
+  return { wide: face.wide, full: face.full, tall: face.tall, "watch-card": kind.value === "watch", "tall-action": face.tallAction || face.tallStack, "big-key": face.bigKey,
+    photo: card.loaded.artwork && !!card.artwork, camera: (kind.value === "camera" && card.loaded.camera) || (kind.value === "favorite" && card.loaded.favorite),
+    glass: !!card.head, bare: props.tile.options?.background === "none", placeholder: props.placeholder || (!card.live && !card.foreign), chosen: card.chosen,
+    "just-added": !props.preview && !!props.tile.id && doc.justAdded === props.tile.id };
 });
-// The big value of the watch display; its unit sits beside it in small letters.
-const bigValue = computed(() => (current.value && !gone.value ? (unit.value || NUMERIC.includes(domain.value) ? num(current.value.state) : current.value.state) : "—"));
-// The small slider's fill, from what the entity reports; off is empty, like the screen's grey fill.
-const fill = computed(() => {
-  const c = current.value;
-  if (!c || gone.value) return 0;
-  const a = c.a || {};
-  if (domain.value === "light") return c.state === "on" ? (a.brightness !== undefined ? Math.round((a.brightness / 255) * 100) : 100) : 0;
-  if (domain.value === "fan") return c.state === "on" ? (a.percentage ?? 100) : 0;
-  // A blind's bar fills with its closed part, as on the screen (firmware 0.2.66+) and in Home Assistant's cover dialog.
-  if (domain.value === "cover") return 100 - (a.current_position ?? (c.state === "open" ? 100 : 0));
-  if (domain.value === "media_player") return Math.round((a.volume_level ?? 0) * 100);
-  if (domain.value === "number" || domain.value === "input_number") {
-    const value = Number(c.state), min = Number(a.min ?? 0), max = Number(a.max ?? 100);
-    return Number.isFinite(value) && max > min ? Math.round(((value - min) / (max - min)) * 100) : 0;
-  }
-  return 0;
-});
-// The key on a scene, script or button, and the page a navigation tile opens, as the screen labels them.
-const runText = computed(() => screenText(`screen.ha.button.${({ scene: "activate", script: "run" } as Record<string, string>)[domain.value] || "press"}`));
-const pageLink = computed(() => `${screenText("screen.tile.page", { n: goesTo.value })} ›`);
-const sliderStyle = computed(() => ({ background: `linear-gradient(to right, ${fill.value ? "#ffbf38" : "#c9ccd1"} ${fill.value}%, ${fill.value ? "#fff1d3" : "#e6e8ec"} ${fill.value}%)` }));
-const volumeStyle = computed(() => ({ background: `linear-gradient(to right, #2196f3 ${fill.value}%, #d3e8fb ${fill.value}%)` }));
-const setpoint = computed(() => {
-  const temperature = current.value?.a?.temperature;
-  return temperature !== undefined && temperature !== null ? `${num(temperature)}°` : "—";
+// A page with sections (docs/PAGES.md "Sections"): the card's rows with the bands and edges between them, and the panel's
+// padding at a block's side, as the glass lays it out (module_sections.h place).
+const sections = useSectionGrid();
+// The other look's hairline (theme.h LINE), for a card of the page's own colour in a contrast section.
+const OTHER_LINE = `#${theme.roles.LINE.dark.toString(16).padStart(6, "0")}`;
+const style = computed(() => {
+  const background = card.background, column = props.at % card.grid.columns, row = Math.floor(props.at % card.grid.slots / card.grid.columns);
+  const sg = sections?.value ?? PLAIN_GRID, m = sg.margins(column, row, card.shape.columns, card.shape.rows);
+  return { gridColumn: `${column + 1} / span ${card.shape.columns}`, gridRow: `${row + 1} / span ${card.shape.rows}`, ...glassMargins(m),
+    ...(sg.otherLook(column, row, card.shape.columns, card.shape.rows) ? { filter: OTHER_LOOK } : {}),
+    ...(!background && sg.standsOut(column, row, card.shape.columns, card.shape.rows) ? { borderColor: OTHER_LINE } : {}),
+    ...card.glassStyle.frame, ...(background && props.tile.options?.background !== "none" ? { backgroundColor: background } : {}),
+    "--tile-cols": card.shape.columns, "--tile-icon": card.palette.icon, "--tile-circle": card.palette.circle, "--tile-accent": card.palette.accent, ...(card.watchStyle?.pad ?? {}) };
 });
 
 async function onKey(e: KeyboardEvent) {
-  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTile(props.tile); return; }
-  const step = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowDown: COLUMNS } as Record<string, number>)[e.key];
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(e); return; }
+  if (props.preview) return;
+  // Delete or Backspace removes the focused card (app 0.4.32); Undo brings it back. Of tiles chosen together, the page's
+  // own key (ScreenView) takes them all.
+  if ((e.key === "Delete" || e.key === "Backspace") && card.live) {
+    if (insp.isPicked(props.tile)) return;
+    e.preventDefault(); removeTile(props.tile); return;
+  }
+  // Up and down are a row of the screen's grid, whatever its columns; left and right one cell.
+  const grid = card.grid;
+  const step = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -grid.columns, ArrowDown: grid.columns } as Record<string, number>)[e.key];
   if (!step) return;
   e.preventDefault();
-  // A wide card owns its row: left and right mean the row above and below. A full card moves by the page.
-  if (placeTile(props.tile, props.tile.slot + (full.value ? Math.sign(step) * SLOTS_PER_PAGE : wide.value ? Math.sign(step) * COLUMNS : step))) {
-    await nextTick();
-    document.querySelector<HTMLElement>(`.pages [data-slot="${props.tile.slot}"]`)?.focus();
+  // A wide card owns its row: every arrow means the row above or below. A full card moves by the page.
+  const to = props.tile.slot + (card.face.full ? Math.sign(step) * grid.slots : step);
+  if (!placeTile(props.tile, to)) {
+    // Nowhere to go without pushing a tile off its page (app 0.4.2): say so instead of doing nothing.
+    if (to >= 0 && to < grid.slots * 8) ui.toast(t("editor.layout.no_room", { page: Math.floor(to / grid.slots) + 1 }));
+    return;
   }
+  // The card that moved, found by its id: the cards are keyed by their place, so the one under the old place is
+  // another tile now, and focusing that sent the next arrow key to the neighbour (app 0.4.1).
+  await nextTick();
+  document.querySelector<HTMLElement>(`.pages [data-tile-id="${props.tile.id}"]`)?.focus();
 }
 </script>
 
 <template>
-  <div class="tile" :class="{ wide, full, bare, placeholder: placeholder || !live, chosen }" :data-slot="slot"
-    :style="background && !bare ? { backgroundColor: background } : undefined"
-    :tabindex="live ? 0 : -1" :role="live ? 'button' : undefined" :aria-label="live ? label : undefined"
-    v-drag="{ kind: 'tile', tile }" @click="live && openTile(tile)" @keydown="live && onKey($event)">
-    <template v-if="display === 'analog'">
-      <svg class="clockface" viewBox="0 0 60 60" aria-hidden="true">
-        <circle cx="30" cy="30" r="27" fill="#fff" stroke="#c9ccd1" />
-        <line v-for="a in [0, 90, 180, 270]" :key="a" x1="30" y1="5" x2="30" y2="9" stroke="#1b1b1b" stroke-width="1.5" :transform="`rotate(${a} 30 30)`" />
-        <line x1="30" y1="30" x2="30" y2="16" stroke="#1b1b1b" stroke-width="2.4" stroke-linecap="round" :transform="`rotate(${hourAngle} 30 30)`" />
-        <line x1="30" y1="30" x2="30" y2="11" stroke="#1b1b1b" stroke-width="1.6" stroke-linecap="round" :transform="`rotate(${minuteAngle} 30 30)`" />
-        <circle cx="30" cy="30" r="1.8" fill="#1b1b1b" />
-      </svg>
-      <span v-if="wide" class="lead"><span class="tx"><span class="nm">{{ name }}</span><span class="st">{{ note }}</span></span></span>
-    </template>
-    <template v-else-if="display === 'digital' && domain === 'screen'">
-      <span class="ic mdi">{{ glyph(tileIconCp(tile)) }}</span>
-      <span class="lead"><span class="big">{{ clockText(clock24, now) }}</span><span class="nm">{{ name }}</span></span>
-    </template>
-    <template v-else-if="full">
-      <span class="ic mdi" :class="{ lit: isOn }">{{ glyph(tileIconCp(tile)) }}</span>
-      <span class="lead">
-        <span class="nm">{{ name }}</span>
-        <span v-if="goesTo" class="goto">{{ pageLink }}</span>
-        <span v-else-if="display === 'watch'" class="big">{{ bigValue }}<small v-if="unit && !gone">{{ unit }}</small></span>
-        <span v-else-if="status" class="st" :class="{ off: gone }">{{ status }}</span>
-      </span>
-      <span v-if="tile.options?.inline === 'slider'" class="mini-slider" :style="sliderStyle"></span>
-      <span v-if="controls" class="ctl">
-        <span v-if="controls === 'toggle'" class="tog" :class="{ off: !on }"></span>
-        <span v-else-if="controls === 'setpoint'" class="stp"><span class="mdi">{{ key("minus") || "−" }}</span><b>{{ setpoint }}</b><span class="mdi">{{ key("plus") || "+" }}</span></span>
-        <template v-else-if="controls === 'volume'"><span class="range" :style="volumeStyle"></span><span class="key mdi">{{ key("volume-high") }}</span></template>
-        <template v-else-if="controls === 'playback'"><span class="key mdi">{{ key("skip-previous") }}</span><span class="key mdi">{{ key(on ? "pause" : "play") || key("play") }}</span><span class="key mdi">{{ key("skip-next") }}</span></template>
-        <template v-else-if="controls === 'buttons' && domain === 'cover'"><span class="key mdi">{{ key("arrow-expand-horizontal") }}</span><span class="key mdi">{{ key("stop") }}</span><span class="key mdi">{{ key("arrow-collapse-horizontal") }}</span></template>
-        <span v-else-if="controls === 'run'" class="run">{{ runText }}</span>
-        <span v-else class="range" :style="{ background: `linear-gradient(to right, #2196f3 ${fill}%, #d3e8fb ${fill}%)` }"></span>
-      </span>
-    </template>
-    <template v-else-if="wide">
-      <span class="lead">
-        <span class="ic mdi" :class="{ lit: isOn }">{{ glyph(tileIconCp(tile)) }}</span>
-        <span class="tx">
-          <span class="nm">{{ name }}</span>
-          <span v-if="goesTo" class="goto">{{ pageLink }}</span>
-          <span v-else-if="display === 'watch'" class="big">{{ bigValue }}<small v-if="unit && !gone">{{ unit }}</small></span>
-          <span v-else-if="status" class="st" :class="{ off: gone }">{{ status }}</span>
-        </span>
-      </span>
-      <span v-if="tile.options?.inline === 'slider'" class="mini-slider" :style="sliderStyle"></span>
-      <span v-if="controls" class="ctl">
-        <span v-if="controls === 'toggle'" class="tog" :class="{ off: !on }"></span>
-        <span v-else-if="controls === 'setpoint'" class="stp"><span class="mdi">{{ key("minus") || "−" }}</span><b>{{ setpoint }}</b><span class="mdi">{{ key("plus") || "+" }}</span></span>
-        <template v-else-if="controls === 'stepper' && domain.endsWith('select')"><span class="key mdi">{{ key("chevron-left") }}</span><span class="key mdi">{{ key("chevron-right") }}</span></template>
-        <span v-else-if="controls === 'stepper'" class="stp"><span class="mdi">{{ key("minus") || "−" }}</span><b>{{ bigValue }}</b><span class="mdi">{{ key("plus") || "+" }}</span></span>
-        <template v-else-if="controls === 'mode'"><span class="key mdi">{{ key("power") }}</span><span class="key mdi">{{ key("fire") }}</span><span class="key mdi">{{ key("snowflake") }}</span></template>
-        <template v-else-if="controls === 'volume'"><span class="range" :style="volumeStyle"></span><span class="key mdi">{{ key("volume-high") }}</span></template>
-        <template v-else-if="controls === 'playback'"><span class="key mdi">{{ key("skip-previous") }}</span><span class="key mdi">{{ key(on ? "pause" : "play") || key("play") }}</span><span class="key mdi">{{ key("skip-next") }}</span></template>
-        <template v-else-if="controls === 'buttons' && domain === 'cover'"><span class="key mdi">{{ key("arrow-expand-horizontal") }}</span><span class="key mdi">{{ key("stop") }}</span><span class="key mdi">{{ key("arrow-collapse-horizontal") }}</span></template>
-        <template v-else-if="controls === 'buttons' && domain === 'vacuum'"><span class="key mdi">{{ key("play") }}</span><span class="key mdi">{{ key("stop") }}</span><span class="key mdi">{{ key("home-map-marker") }}</span></template>
-        <template v-else-if="controls === 'buttons' && domain === 'timer'"><span class="key mdi">{{ key("play") }}</span><span class="key mdi">{{ key("close") }}</span></template>
-        <span v-else-if="controls === 'run'" class="run">{{ runText }}</span>
-        <span v-else class="range" :style="{ background: `linear-gradient(to right, #2196f3 ${fill}%, #d3e8fb ${fill}%)` }"></span>
-      </span>
-    </template>
-    <template v-else>
-      <!-- As the screen draws it: the icon on the left, the name and the value beside it. A watch
-           card puts the name on top and the big value under it; the small slider runs underneath. -->
-      <span class="head" :class="{ top: display === 'watch' }">
-        <span class="ic mdi" :class="{ lit: isOn }">{{ glyph(tileIconCp(tile)) }}</span>
-        <span class="tx">
-          <span class="nm">{{ name }}</span>
-          <span v-if="goesTo" class="goto">{{ pageLink }}</span>
-          <span v-else-if="display !== 'watch' && status" class="st" :class="{ off: gone }">{{ status }}</span>
-        </span>
-      </span>
-      <span v-if="display === 'watch'" class="big">{{ bigValue }}<small v-if="unit && !gone">{{ unit }}</small></span>
-      <span v-if="tile.options?.inline === 'slider'" class="mini-slider" :style="sliderStyle"></span>
-    </template>
-    <button v-if="live" type="button" class="remove" :title="t('editor.tile_card.remove')" :aria-label="t('editor.tile_card.remove_named', { name })" @click.stop="removeTile(tile)">✕</button>
+  <TileRoundKey v-if="round" :card="card" @activate="activate" />
+  <div v-else class="tile" :class="classes" :data-slot="at" :data-tile-id="tile.id" :data-columns="card.shape.columns" :data-rows="card.shape.rows" :style="style"
+    :tabindex="reachable ? 0 : -1" :role="reachable ? 'button' : undefined" :aria-label="card.live ? label : undefined"
+    v-drag="preview || card.foreign ? null : { kind: 'tile', tile }" @click="activate" @dblclick="renameFrom" @keydown="card.live && onKey($event)">
+    <TileBedside v-if="kind === 'bedside'" :card="card" />
+    <TilePlugin v-else-if="kind === 'plugin-live' || kind === 'plugin'" :card="card" />
+    <TileEnergy v-else-if="kind === 'energy'" :card="card" />
+    <TileMeter v-else-if="kind === 'meter'" :card="card" />
+    <TileText v-else-if="kind === 'text'" :card="card" />
+    <TileTodo v-else-if="kind === 'todo'" :card="card" />
+    <TileClockFace v-else-if="CLOCKS.includes(kind)" :card="card" />
+    <TilePicture v-else-if="kind === 'favorite' || kind === 'camera'" :card="card" />
+    <TileWatch v-else-if="kind === 'watch'" :card="card" />
+    <TileVacuum v-else-if="kind === 'vacuum'" :card="card" />
+    <TileTall v-else-if="kind === 'tall' || kind === 'big-key'" :card="card" />
+    <TileLine v-else :card="card" />
+    <TileResize v-if="card.live && !preview && !placeholder" :tile="tile" />
+    <button v-if="card.live && !preview" type="button" class="remove" :title="removeText" :aria-label="removeLabel" @click.stop="removeTile(tile)">✕</button>
   </div>
 </template>
+
+<style scoped>
+/* The card itself, by its face; what stands on it is styled with its face (components/tile/). */
+/* A Big number card: its content box is the glass's (the board's TILE_PAD), and its parts stand where watchCard puts them. */
+.tile.watch-card { padding-inline: var(--frame-pad, 8px); }
+.tile.tall.big-key { flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 4px; container-type: size; }
+/* Additional rows extend the existing header and controls. All single-row selectors remain unchanged. */
+.tile.tall { flex-direction: column; align-items: stretch; justify-content: start; container-type: size; }
+.tile.full.tall { justify-content: start; text-align: left; }
+.tile.tall.tall-action { justify-content: center; }
+.tile.tall.photo { color: white; }
+.tile.camera { justify-content: end; }
+</style>

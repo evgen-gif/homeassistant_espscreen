@@ -8,24 +8,26 @@ without any traffic.
 
 Wire format, one message after the layout: {"v":1,"op":"header","items":[...]} with per item
 "k" (clock, analog, date, text, ago), "i" (icon codepoint), "t" (text), "e" (unix time) and
-"c" (accent colour RRGGBB).
+"c" (accent colour RRGGBB). An entity's item also has "d", the index of the tile whose card a tap on it opens, for a
+screen that takes cards from its top bar (core.BAR_CARDS_FEATURE, firmware 0.56.0+).
 """
+import json
 import math
-import unicodedata
 from datetime import datetime, time
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 
+import durations
 import tile_icons
-from core import HEADER_BUILTIN, HEADER_CONTENTS, HEADER_MAX_ITEMS, HEADER_MIN_FIRMWARE, HEADER_SHOWS, epoch, header_items, local_clock, short, state_word
+from core import (BAR_STATUS_FEATURE, BAR_STATUS_MIN_FIRMWARE, BATTERY_CONTENTS, BATTERY_FEATURE, BATTERY_MIN_FIRMWARE, BATTERY_SHOWS,
+                  HEADER_BUILTIN, HEADER_CONTENTS, HEADER_MAX_ITEMS, HEADER_MIN_FIRMWARE, HEADER_SHOWS, HEADER_STATUS, PLUGIN_ITEM_CONTENTS,
+                  WIFI_CONTENTS, WIFI_SHOWS, epoch, header_items, local_clock, short, state_word)
 import i18n
 from i18n import TRANSLATIONS, screen_number, screen_t, t
+from drawn_text import GLYPHS, LEGACY_GLYPHS, SCRIPT_GLYPHS, drawable  # noqa: F401 (the sets are read from here)
 
-# Characters the top bar's text font carries on both boards (`sublabel_big` in the profiles;
-# tests/test_header_bar.py keeps them equal). Anything else folds to its base letter or goes.
-# The characters the screen's text fonts carry (the sublabel_big glyph list; tests/test_header_bar.py keeps them equal):
-# every letter European languages write with since app 0.2.90.
-GLYPHS = frozenset('<>—&@!,.?"%()+-_:°0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz/…·\'#*=;²³µ–ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿĄąĆćĘęŁłŃńŚśŹźŻżČčĎďĚěŇňŘřŠšŤťŮůŽžĹĺĽľŔŕŐőŰűĂăȘșȚțĐđĀāĒēĢģĪīĶķĻļŅņŪūĖėĮįŲųĞğİıŞşĊċĠġĦħŴŵŶŷĿŀŒœŸ„“”‘’«»‹›¿¡€£')
-# The letters of firmware from before the languages (0.2.75 and older), which gets what it can draw.
-LEGACY_GLYPHS = frozenset("<>—&@!,.?\"%()+-_:°0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyzäöüÄÖÜß/…·'#*=;²³µéèëêïîóôàáâçñúû–")
+# The characters the screens' text fonts carry live in drawn_text.py, with the one rule for a text a screen can draw;
+# tests/test_header_bar.py keeps GLYPHS equal to the fonts under this name.
 TEXT_BYTES = 40
 # The months in English, the language of reference (tests/test_header_bar.py); a screen gets them in its own language
 # (short_date, app 0.2.90).
@@ -98,35 +100,32 @@ SENSOR_ICONS = {
     'irradiance': 'solar-power', 'date': 'calendar',
 }
 DOMAIN_ICONS = {
-    'light': 'lightbulb', 'switch': 'toggle-switch', 'input_boolean': 'toggle-switch', 'fan': 'fan', 'cover': 'window-shutter',
+    'light': 'lightbulb', 'switch': 'toggle-switch', 'input_boolean': 'toggle-switch', 'automation': 'robot', 'remote': 'remote', 'fan': 'fan', 'cover': 'window-shutter',
     'climate': 'thermostat', 'vacuum': 'robot-vacuum', 'media_player': 'speaker', 'scene': 'palette', 'script': 'script-text',
     'button': 'gesture-tap-button', 'input_button': 'gesture-tap-button', 'person': 'account', 'device_tracker': 'map-marker',
     'zone': 'account-group', 'lock': 'lock', 'alarm_control_panel': 'shield-home', 'timer': 'timer-outline', 'counter': 'gauge',
-    'event': 'bell-ring', 'input_datetime': 'calendar', 'input_text': 'script-text', 'water_heater': 'water-boiler',
-    'humidifier': 'air-purifier', 'select': 'cog', 'input_select': 'cog', 'number': 'gauge', 'input_number': 'gauge',
+    'event': 'bell-ring', 'input_datetime': 'calendar', 'input_text': 'script-text', 'text': 'form-textbox', 'water_heater': 'water-boiler',
+    'humidifier': 'air-humidifier', 'select': 'cog', 'input_select': 'cog', 'number': 'gauge', 'input_number': 'gauge',
     'sensor': 'gauge', 'binary_sensor': 'gauge',
 }
 # Their state is the moment they last ran or fired: the bar shows how long ago.
 MOMENT_DOMAINS = frozenset(['scene', 'button', 'input_button', 'event'])
 INACTIVE = frozenset(['off', 'closed', 'not_home', 'idle', 'docked', 'standby', 'locked', 'disarmed', 'paused', 'below_horizon'])
-AMBER, GREEN, RED, BLUE, ORANGE, TEAL = 'FFB300', '43A047', 'E53935', '2196F3', 'FF6F22', '009688'
+# Home Assistant's state colours as the screen draws them (components/smart_display/theme.h, namespace ha), which
+# tools/generate_catalogue.py writes beside this file, as the add-on's image holds no firmware sources: the top bar
+# colours an entity as its tile does (tile_controls::accent; tests/test_editor_parity.py, Colours).
+STATE_COLOURS = json.loads(Path(__file__).with_name('state_colours.json').read_text(encoding='utf-8'))['colours']
+AMBER, GREEN, RED, BLUE, LIGHT_BLUE, CYAN, ORANGE, DEEP_ORANGE, TEAL = (
+    STATE_COLOURS[name] for name in ('AMBER', 'GREEN', 'RED', 'BLUE', 'LIGHT_BLUE', 'CYAN', 'ORANGE', 'DEEP_ORANGE', 'TEAL'))
 # Binary sensor classes Home Assistant draws red while on (--state-binary_sensor-<class>-on-color); the screen's
 # tile_controls::alarm_class has the same list (app 0.2.85).
 ALARM_CLASSES = frozenset(['battery', 'carbon_monoxide', 'gas', 'heat', 'lock', 'moisture', 'problem', 'safety', 'smoke',
                            'sound', 'tamper'])
 
 def clean_text(text):
-    """Text the screen can draw: known glyphs, accents folded to the base letter, at most TEXT_BYTES."""
-    glyphs = LEGACY_GLYPHS if i18n.legacy_screen() else GLYPHS
-    out = []
-    for char in unicodedata.normalize('NFC', str(text)):
-        if char in glyphs:
-            out.append(char)
-            continue
-        base = unicodedata.normalize('NFKD', char)[0]
-        if base in glyphs:
-            out.append(base)
-    return short(''.join(out).strip(), TEXT_BYTES)
+    """Text the screen can draw (drawn_text.drawable: known glyphs, the letters of its language's own script, accents
+    folded to the base letter, a known emoji as its icon where the screen draws one), at most TEXT_BYTES."""
+    return short(drawable(text).strip(), TEXT_BYTES)
 
 def number_text(value, precision=None):
     """A number as Home Assistant writes it, in the screens' number format (app 0.2.90): "1,234.5", "1.234,5" or
@@ -143,6 +142,14 @@ def number_text(value, precision=None):
     if text.startswith('-') and not any(c not in '0.' for c in text[1:]):
         text = text[1:]
     return screen_number(text)
+
+def attribute_number(value):
+    """A number an attribute holds, as Home Assistant's frontend writes it (computeAttributeValueDisplay, formatNumber
+    without options): at most two decimals, in the screens' number format. Intl.NumberFormat rounds the number as
+    JavaScript writes it, a half away from zero: 2.675 is "2.68", although the float is 2.67499..., and -0.001 is
+    "-0". repr writes a float as JavaScript does. 61.60000000000001 is "61.6" (GitHub #241)."""
+    exact = Decimal(repr(float(value))) if isinstance(value, float) else Decimal(value)
+    return screen_number(format(exact.quantize(Decimal('0.01'), ROUND_HALF_UP).normalize(), 'f'))
 
 def with_unit(text, unit):
     """Home Assistant's spacing: "21.3 °C", "65%" ("65 %" in German and French), "18°"."""
@@ -220,9 +227,15 @@ def value(entity, state, entry=None, units=None, tz=None, words=None):
         except ValueError:
             return raw, None
     number = numeric(raw)
+    # A duration as Home Assistant writes it, in hours and minutes (durations.py, wishlist 107).
+    if number is not None and domain == 'sensor' and durations.is_duration(attrs):
+        return durations.text(raw, attrs['unit_of_measurement'], i18n.screen_language(), precision_of(entry)), None
     if number is not None and domain in ('sensor', 'number', 'input_number', 'counter', 'zone'):
         return with_unit(number_text(number, precision_of(entry)), attrs.get('unit_of_measurement')), None
-    if domain in ('input_text', 'input_select', 'select'):
+    # A text in mode password shows a dot per character, as on its tile (docs/TEXT_ENTITY.md); its value never leaves the app.
+    if domain in ('input_text', 'text') and attrs.get('mode') == 'password' and raw not in ('unknown', 'unavailable'):
+        return '\u2022' * len(raw), None
+    if domain in ('input_text', 'text', 'input_select', 'select'):
         return state_word(entity, raw, attrs, entry, words) or raw, None
     if raw in STATES:
         return state_text(raw), None
@@ -243,26 +256,39 @@ def active(entity, state):
         return number != 0
     return raw not in INACTIVE
 
+# A water heater's operation modes in Home Assistant's colours (tile_controls::water_heater_color).
+WATER_HEATER_COLOURS = {'eco': GREEN, 'electric': ORANGE, 'gas': ORANGE, 'heat_pump': ORANGE,
+                        'performance': DEEP_ORANGE, 'high_demand': DEEP_ORANGE}
+
 def accent(entity, state):
-    """Icon colour while an entity is active, like Home Assistant's badges; None keeps the calm grey."""
+    """Icon colour while an entity is active, like Home Assistant's badges (its --state-*-color, the tile's colour);
+    None keeps the calm grey."""
     raw = state.get('state') if state else None
     domain = entity.split('.')[0]
     attrs = (state or {}).get('attributes') or {}
     if domain == 'binary_sensor' and raw == 'on':
         return RED if attrs.get('device_class') in ALARM_CLASSES else AMBER
-    if domain in ('light', 'switch', 'input_boolean', 'fan') and raw == 'on':
+    if domain in ('light', 'switch', 'input_boolean', 'automation', 'remote') and raw == 'on':
         return AMBER
+    if domain == 'fan' and raw == 'on':
+        return CYAN
     if domain in ('person', 'device_tracker') and raw == 'home':
         return GREEN
     if domain == 'climate' and raw in ('heat', 'cool'):
-        return ORANGE if raw == 'heat' else BLUE
+        return DEEP_ORANGE if raw == 'heat' else BLUE
     # Home Assistant's own state colours: armed and locked green, on their way orange, alarm and open red.
     if domain == 'alarm_control_panel':
-        return RED if raw == 'triggered' else ORANGE if raw in ('arming', 'pending') else GREEN if raw and raw.startswith('armed') else None
+        return RED if raw == 'triggered' else ORANGE if raw in ('arming', 'pending', 'disarming') else GREEN if raw and raw.startswith('armed') else None
     if domain == 'lock':
         return GREEN if raw == 'locked' else ORANGE if raw in ('locking', 'unlocking', 'opening') else RED if raw in ('unlocked', 'open', 'jammed') else None
     if domain == 'media_player' and raw == 'playing':
+        return LIGHT_BLUE
+    # A humidifier is Home Assistant's blue while it is on, drying or humidifying alike (--state-humidifier-on-color).
+    if domain == 'humidifier' and raw == 'on':
         return BLUE
+    # A water heater by its operation mode (--state-water_heater-*-color), a mode without one amber while it is on.
+    if domain == 'water_heater' and raw not in (None, '', 'off', 'unknown', 'unavailable'):
+        return WATER_HEATER_COLOURS.get(raw, AMBER)
     if domain == 'vacuum' and raw == 'cleaning':
         return TEAL
     return None
@@ -292,15 +318,27 @@ def auto_icon(entity, state, entry=None):
         name = DOMAIN_ICONS.get(domain, tile_icons.FALLBACK)
     return tile_icons.GLYPHS[name]
 
-def entity_item(item, states, registry=None, units=None, tz=None, words=None):
-    """(wire item, shown) for one entity item; the wire item exists even while hidden, for the editor."""
+def entity_item(item, states, registry=None, units=None, tz=None, words=None, card=None):
+    """(wire item, shown) for one entity item; the wire item exists even while hidden, for the editor. `card`: the index
+    of the tile whose card a tap on it opens (core.bar_cards), or None."""
     entity = item['entity']
     state = states.get(entity)
     wire = {'k': 'text'}
     if item['icon'] == 'auto':
         wire['i'] = auto_icon(entity, state, (registry or {}).get(entity) if isinstance(registry, dict) else None)
     elif item['icon'] != 'none':
-        wire['i'] = tile_icons.ICONS[item['icon']][0]
+        # An icon of the screen's own that its firmware does not have yet shows as `auto` until it has.
+        wire['i'] = tile_icons.carried(item['icon']) or auto_icon(entity, state, (registry or {}).get(entity) if isinstance(registry, dict) else None)
+    # Its card, whatever the item shows: its icon alone opens it too (GitHub #252).
+    if card is not None:
+        wire['d'] = card
+    if item['content'] == 'icon':
+        # Its icon alone (GitHub #144): no text, so the screen draws the icon, coloured and changing with the state.
+        wire['t'] = ''
+        color = accent(entity, state)
+        if color:
+            wire['c'] = color
+        return wire, item['show'] == 'always' or active(entity, state)
     if item['content'] == 'last_changed':
         moment = epoch((state or {}).get('last_changed'))
         text, moment = (None, moment) if moment else (UNAVAILABLE, None)
@@ -315,13 +353,44 @@ def entity_item(item, states, registry=None, units=None, tz=None, words=None):
         wire['c'] = color
     return wire, item['show'] == 'always' or active(entity, state)
 
-def message(layout, states, registry=None, units=None, tz=None, words=None):
+# What the Wi-Fi item's text says beside its bars on the screen (header_bar.h device_item): nothing, a percentage or dBm;
+# and the battery's beside its icon (firmware 0.41.0): nothing or its percentage.
+WIFI_TEXT = {'icon': '', 'percent': '%', 'dbm': 'dBm'}
+BATTERY_TEXT = {'icon': '', 'percent': '%'}
+
+def status_item(item):
+    """The screen's own item as the screen reads it: Wi-Fi or the battery with its text, and `a` for only while the signal
+    is weak or the battery low; or the link."""
+    if item['type'] == 'link':
+        return {'k': 'link'}
+    text = (WIFI_TEXT if item['type'] == 'wifi' else BATTERY_TEXT)[item['content']]
+    wire = {'k': item['type'], 't': text}
+    if item['show'] in ('weak', 'low'):
+        wire['a'] = 1
+    return wire
+
+def message(layout, states, registry=None, units=None, tz=None, words=None, features=None, cards=None):
+    """`features`: what the screen's hello said it takes; the screen's own items go only to one that named them, since an
+    older screen refuses a page with an item it does not know. None: the screen of this app's own firmware (the preview).
+    `cards`: which tile's card each entity's item opens (core.bar_cards), for a screen that takes cards from its top bar."""
     items = []
     for item in header_items(layout):
         if item['type'] in HEADER_BUILTIN:
             items.append({'k': item['type']})
             continue
-        wire, shown = entity_item(item, states, registry, units, tz, words)
+        if item['type'] in HEADER_STATUS:
+            # The battery only to a screen that said it has one (firmware 0.41.0): a layout copied from a Tab5 to a
+            # screen without a battery simply leaves it out there.
+            needs = BATTERY_FEATURE if item['type'] == 'battery' else BAR_STATUS_FEATURE
+            if features is None or needs in features:
+                items.append(status_item(item))
+            continue
+        if item['type'] == 'plugin':
+            # Only to a screen whose firmware has plugins: an older one refuses a bar with an item it does not know.
+            if features is None or 'plugins' in features:
+                items.append({'k': 'plugin', 't': item['item'], **({'o': 1} if item.get('content') == 'icon' else {})})
+            continue
+        wire, shown = entity_item(item, states, registry, units, tz, words, (cards or {}).get(item['entity']))
         if shown:
             items.append(wire)
     return {'v': 1, 'op': 'header', 'items': items}
@@ -330,8 +399,11 @@ def preview(header, states, registry=None, units=None, tz=None, words=None):
     """What the editor's mockup shows per item, hidden ones included and marked."""
     result = []
     for item in header['items']:
-        if item['type'] in HEADER_BUILTIN:
+        if item['type'] in HEADER_BUILTIN or item['type'] in HEADER_STATUS:
             result.append({'k': item['type'], 'name': t(f"addon.labels.top_bar.builtin.{item['type']}"), 'shown': True})
+            continue
+        if item['type'] == 'plugin':
+            result.append({'k': 'plugin', 'name': item['item'], 'shown': True})
             continue
         wire, shown = entity_item(item, states, registry, units, tz, words)
         attrs = (states.get(item['entity']) or {}).get('attributes') or {}
@@ -373,7 +445,17 @@ def suggestions(screen, entities, states, registry=None, limit=8):
 
 def catalogue():
     """Choices the editor offers; labels in the order the sheet shows them, in the editor's language (app 0.2.90)."""
-    return {'builtin': [{'type': key, 'label': t(f'addon.labels.top_bar.builtin.{key}')} for key in HEADER_BUILTIN],
+    return {'builtin': [{'type': key, 'label': t(f'addon.labels.top_bar.builtin.{key}')} for key in (*HEADER_BUILTIN, *HEADER_STATUS)],
             'contents': [{'key': key, 'label': t(f'addon.labels.top_bar.contents.{key}')} for key in HEADER_CONTENTS],
             'shows': [{'key': key, 'label': t(f'addon.labels.top_bar.shows.{key}')} for key in HEADER_SHOWS],
+            # The Wi-Fi item's choices, and the firmware that draws the screen's own items (0.38.0).
+            'wifi_contents': [{'key': key, 'label': t(f'addon.labels.top_bar.wifi_contents.{key}')} for key in WIFI_CONTENTS],
+            'wifi_shows': [{'key': key, 'label': t(f'addon.labels.top_bar.wifi_shows.{key}')} for key in WIFI_SHOWS],
+            'status_types': list(HEADER_STATUS), 'status_min_firmware': '.'.join(map(str, BAR_STATUS_MIN_FIRMWARE)),
+            # The battery item's choices (firmware 0.41.0); the editor offers it on a screen whose `battery` is true.
+            'battery_contents': [{'key': key, 'label': t(f'addon.labels.top_bar.battery_contents.{key}')} for key in BATTERY_CONTENTS],
+            'battery_shows': [{'key': key, 'label': t(f'addon.labels.top_bar.battery_shows.{key}')} for key in BATTERY_SHOWS],
+            'battery_min_firmware': '.'.join(map(str, BATTERY_MIN_FIRMWARE)),
+            # A plugin's item: its icon and words, or its icon alone (plugin API 0.8).
+            'plugin_contents': [{'key': key, 'label': t(f'addon.labels.top_bar.plugin_contents.{key}')} for key in PLUGIN_ITEM_CONTENTS],
             'max_items': HEADER_MAX_ITEMS, 'min_firmware': '.'.join(map(str, HEADER_MIN_FIRMWARE))}

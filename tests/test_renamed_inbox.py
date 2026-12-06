@@ -1,3 +1,4 @@
+from manager_fixtures import with_screen_grid
 """Firmware 0.2.34 gave the screen entities English names. Home Assistant removes a renamed ESPHome entity
 and registers it under a new entity id, so the manager moves a screen's layout and update history to the
 new inbox id instead of orphaning them (app 0.2.40)."""
@@ -29,6 +30,8 @@ def entities(prefix, device, names, firmware, node, ip='10.0.0.5'):
     registry.append({'entity_id': ids['status'], 'platform': 'esphome', 'original_name': 'Node Status', 'device_id': device})
     states = {ids['text']: {'state': 'Synced'}, ids['firmware']: {'state': firmware}, ids['node']: {'state': node},
               ids['ip']: {'state': ip}, ids['status']: {'state': 'on'}}
+    registry.append({'entity_id': f'sensor.{prefix}_screen_layout', 'platform': 'esphome', 'device_id': device, 'original_name': 'Screen layout'})
+    states[f'sensor.{prefix}_screen_layout'] = {'state': '320x240 2x3 143dpi compact'}
     return registry, states
 
 
@@ -60,6 +63,10 @@ class FakeFirmware:
 
     def profile_names(self):
         return {'office-1.yaml': {'node': 'office-1', 'friendly': 'Office 1'}}
+
+    # A screen's last image against its slot (Firmware.image_room): none here, the profile was never built.
+    def image_room(self, name, word=None):
+        return None
 
     def start(self, data):
         self.calls.append(data)
@@ -108,7 +115,7 @@ class RenamedInboxTests(unittest.IsolatedAsyncioTestCase):
             (Path(path) / 'screens.json').write_text(json.dumps({'version': 1, 'screens': stored}))
         if updates is not None:
             (Path(path) / 'updates.json').write_text(json.dumps({'version': 1, 'auto': False, **updates}))
-        m = Manager(ha or fake_ha(), Path(path) / 'screens.json')
+        m = Manager(with_screen_grid(ha or fake_ha()), Path(path) / 'screens.json')
         m.firmware = FakeFirmware(m.ha)
         for attr in ('verify_timeout', 'settle_seconds', 'pause_seconds', 'poll_seconds'):
             setattr(m.updates, attr, 1 if attr == 'verify_timeout' else 0)
@@ -118,6 +125,8 @@ class RenamedInboxTests(unittest.IsolatedAsyncioTestCase):
         registry, states = entities('office_1', 'd1', ENGLISH, FIRMWARE_VERSION, 'office-1')
         m.ha.registry = registry + [item for item in m.ha.registry if item.get('device_id') != 'd1']
         m.ha.states = {**{k: v for k, v in m.ha.states.items() if 'office_1' not in k}, **states}
+        m.screens()
+        m.refresh_page_records()
 
     async def test_reflash_moves_layout_and_update_history(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -130,7 +139,8 @@ class RenamedInboxTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sorted(s['id'] for s in m.screens()), [KITCHEN, NEW])
             self.assertEqual(m.layouts[NEW]['title'], 'Office')
             self.assertNotIn(OLD, m.layouts)
-            self.assertEqual(m.layouts[KITCHEN], kitchen)
+            self.assertEqual(m.layouts[KITCHEN]['title'], kitchen['title'])
+            self.assertEqual(m.layouts[KITCHEN]['tiles'], kitchen['tiles'])
             self.assertEqual(json.loads((Path(tmp) / 'screens.json').read_text())['screens'].keys(), {NEW, KITCHEN})
             self.assertEqual((m.updates.hosts, list(m.updates.results)), ({NEW: '10.0.0.5'}, [NEW]))
             self.assertEqual(json.loads((Path(tmp) / 'updates.json').read_text())['hosts'], {NEW: '10.0.0.5'})
@@ -162,7 +172,9 @@ class RenamedInboxTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((office['id'], office['layout']['title']), (NEW, 'Office'))
                 inspected = await (await client.get(f'/api/screens/{OLD}/inspect')).json()
                 self.assertEqual((inspected['screen']['id'], [t['entity'] for t in inspected['tiles']]), (NEW, ['light.a']))
-                saved = await client.put(f'/api/screens/{OLD}', headers={'X-Screen-CSRF': csrf}, json={**LAYOUT, 'title': 'Office 3'})
+                document = m.store.get(NEW)
+                saved = await client.put(f'/api/screens/{OLD}', headers={'X-Screen-CSRF': csrf}, json={
+                    'format': 'pages-v2', 'revision': document['revision'], 'layout': {**document['layout'], 'title': 'Office 3'}})
                 self.assertEqual(saved.status, 200)
                 self.assertEqual((m.layouts[NEW]['title'], OLD in m.layouts), ('Office 3', False))
 
@@ -183,7 +195,8 @@ class RenamedInboxTests(unittest.IsolatedAsyncioTestCase):
             m = self.manager(tmp, {hall: LAYOUT})
             self.reflash(m)
             m.screens()
-            self.assertEqual(list(m.layouts), [hall], 'a removed screen keeps its layout; nobody else takes it')
+            self.assertEqual(list(m.store.records()), [hall], 'a removed screen keeps its layout; nobody else takes it')
+            self.assertEqual(json.loads(m.store.get(hall)['payload']), LAYOUT)
             self.assertEqual(m.aliases, {})
 
     async def test_a_layout_on_the_new_id_is_never_overwritten(self):
@@ -192,7 +205,8 @@ class RenamedInboxTests(unittest.IsolatedAsyncioTestCase):
             m = self.manager(tmp, {OLD: LAYOUT, NEW: newer})
             self.reflash(m)
             m.screens()
-            self.assertEqual((m.layouts[NEW], m.layouts[OLD]), (newer, LAYOUT))
+            self.assertEqual(m.layouts[NEW]['title'], newer['title'])
+            self.assertEqual(m.layouts[OLD]['tiles'], LAYOUT['tiles'])
             self.assertEqual(m.aliases, {OLD: NEW})
             m.ha.registry = list(m.ha.registry)  # a later registry refresh does not try again
             before = dict(m.layouts)
@@ -205,7 +219,7 @@ class RenamedInboxTests(unittest.IsolatedAsyncioTestCase):
             [screen] = [s for s in m.screens() if s['id'] == OLD]
             self.assertTrue(m.updates.state_for(screen)['available'])
             m.updates.start(OLD)
-            await m.updates.task
+            await m.build_queue.idle()
             self.assertEqual(m.firmware.calls, [{'file': 'office-1.yaml', 'action': 'install', 'target': '10.0.0.5'}])
             self.assertEqual(list(m.updates.results), [NEW])
             self.assertEqual(m.updates.results[NEW]['state'], 'success', m.updates.results[NEW]['message'])

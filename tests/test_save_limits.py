@@ -1,3 +1,4 @@
+from manager_fixtures import seed_layout
 """What a layout of forty-eight tiles runs into, refused when it is saved instead of later (app 0.2.78).
 
 - The screen takes the layout in one message of at most 4096 bytes that lists every entity id: 48 tiles with long ids
@@ -7,6 +8,7 @@
 - The request limit was 16 KB from the twenty-tile days, and a valid 48-tile layout with tap actions is larger.
 - The layout sensor keeps under the 16 KB Home Assistant's recorder stores of a state's attributes.
 """
+from manager_fixtures import with_screen_grid
 import importlib.util
 import json
 from pathlib import Path
@@ -16,7 +18,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'screen_manager/app'))
-sys.path.insert(0, str(ROOT / 'tests'))
 from core import (ACTION_MAX_BYTES, MAX_TILES, apply_tile_event, encode, layout_snapshot, pack_slots, packed_slots,  # noqa: E402
                   validate_layout, validate_tap_action, action_for_screen)
 
@@ -27,7 +28,7 @@ if HAS_AIOHTTP:
     from server import Manager, create_app
 
 TOO_LONG = "These tiles' entity IDs are too long together to fit in one message to the screen; remove a few tiles."
-NO_ROOM = "These tiles don't fit on eight pages; remove a tile or make one smaller."
+NO_ROOM = "These tiles don't fit on this screen's pages; remove a tile or make one smaller."
 # Home Assistant's recorder keeps a state's attributes up to this many bytes of JSON.
 RECORDER_ATTRIBUTES = 16384
 
@@ -79,7 +80,7 @@ class Snapshot(unittest.TestCase):
         attributes = {'friendly_name': 'Living room screen tiles', 'icon': 'mdi:view-dashboard-outline', **snapshot}
         size = len(json.dumps(attributes, ensure_ascii=False, separators=(',', ':')).encode())
         self.assertLess(size, RECORDER_ATTRIBUTES, size)
-        self.assertEqual(set(snapshot), {'screen', 'node', 'title', 'pages', 'tiles'})
+        self.assertEqual(set(snapshot), {'screen', 'node', 'title', 'columns', 'rows', 'max_pages', 'max_tiles', 'pages', 'tiles'})
         documented = {'entity', 'name', 'page', 'row', 'column', 'slot', 'size', 'controls', 'display', 'tap', 'action', 'to_page'}
         for item in snapshot['tiles']:
             self.assertLessEqual(set(item), documented)
@@ -105,7 +106,7 @@ class Saving(unittest.IsolatedAsyncioTestCase):
         for tile in layout_tiles:
             ha.registry.append({'entity_id': tile['entity'], 'platform': 'hue'})
             ha.states[tile['entity']] = {'state': 'on', 'attributes': {}}
-        return Manager(ha, Path(tmp) / 'screens.json')
+        return Manager(with_screen_grid(ha), Path(tmp) / 'screens.json')
 
     async def test_long_entity_ids_are_refused_when_saved(self):
         long_ids, short_ids = tiles(MAX_TILES, 80), tiles(MAX_TILES)
@@ -119,7 +120,7 @@ class Saving(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await m.sync_one('text.screen', m.layouts['text.screen']))
             # A layout an older app stored anyway gets a status, not a retry every pass.
             stored = validate_layout({'title': 'Hall', 'tiles': long_ids})
-            m.layouts = {'text.screen': stored}
+            seed_layout(m, 'text.screen', stored)
             m.sent.clear()
             self.assertFalse(await m.sync_one('text.screen', stored))
             self.assertIn('too large for one message', m.status['text.screen'])
@@ -135,10 +136,16 @@ class Saving(unittest.IsolatedAsyncioTestCase):
             m = self.manager(tmp, layout_tiles)
             async with TestClient(TestServer(create_app(m, True))) as client:
                 headers = {'X-Screen-CSRF': (await (await client.get('/api/inventory?light=1')).json())['csrf']}
-                raw = json.dumps(body).encode()
+                from layout_migrations import migrate_legacy
+                from core import Grid
+                document = migrate_legacy(body, Grid())
+                raw = json.dumps({'format': 'pages-v2', 'revision': None, 'layout': document['layout']}).encode()
                 self.assertGreater(len(raw), 48 * 1024, 'far past the old 16 KB')
                 response = await client.put('/api/screens/text.screen', data=raw, headers={**headers, 'Content-Type': 'application/json'})
-                self.assertEqual((response.status, await response.json()), (200, {'saved': True}))
+                result = await response.json()
+                self.assertEqual(response.status, 200, result)
+                self.assertTrue(result['saved'])
+                self.assertEqual(result['document']['layout'], document['layout'])
                 self.assertEqual(len(m.layouts['text.screen']['tiles']), 48)
                 encode(m.layout_message('text.screen', m.layouts['text.screen'], m.screen('text.screen')))
                 huge = json.dumps({'title': 'Hall', 'tiles': [], 'filler': 'x' * (128 * 1024)}).encode()

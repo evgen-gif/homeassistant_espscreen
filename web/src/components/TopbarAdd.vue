@@ -1,66 +1,67 @@
 <script setup lang="ts">
-// Adding to the top bar: the screen's own items, Home Assistant's suggestions, or any entity.
-import { computed, ref } from "vue";
+// Adding to the top bar: the screen's own items, then an entity (EntityItemPicker). It stands under the bar at the head of
+// the top bar's inspector, in the place of an item's settings, while the bar's + is chosen (app 0.4.89).
+import { computed } from "vue";
 import { t } from "../i18n";
-import { BUILTIN_ICONS, clockText, dateText, glyph, itemKey } from "../model/topbar";
-import { addTopbarItem, automaticIcon, clock24, closeInspector, iconNamed, screenLanguage, state, topbarItems, topbarMax } from "../store";
+import { clockSample } from "../model/clock";
+import { BUILTIN_ICONS, glyph, itemKey, STATUS_CODES } from "../model/topbar";
 import type { HeaderItem } from "../types";
+import EntityItemPicker from "./EntityItemPicker.vue";
+import { useUiStore } from "../stores/ui";
+import { useRegionStore } from "../stores/region";
+import { useEntitiesStore } from "../stores/entities";
+import { usePluginsStore } from "../stores/plugins";
+import { useScreenStore } from "../stores/screen";
+import { useTopbarStore } from "../stores/topbar";
+import { useInventoryStore } from "../stores/inventory";
 
-const query = ref("");
-const taken = computed(() => new Set(topbarItems().map(itemKey)));
+const ui = useUiStore();
+const region = useRegionStore();
+const entities = useEntitiesStore();
+const plugins = usePluginsStore();
+const scr = useScreenStore();
+const topbar = useTopbarStore();
+const inv = useInventoryStore();
+
+const taken = computed(() => new Set(topbar.topbarItems().map(itemKey)));
+const clock = computed(() => clockSample(ui.now, region.clock24, region.screenLanguage));
 const samples = computed(() => ({
-  clock: clockText(clock24.value, new Date(state.now), screenLanguage.value),
+  clock: clock.value.time,
   analog: t("editor.topbar.analog_sample"),
-  date: dateText(new Date(state.now), screenLanguage.value),
+  date: clock.value.date,
+  wifi: t("editor.topbar.wifi_sample"),
+  link: t("editor.topbar.link_sample"),
+  battery: t("editor.topbar.battery_sample"),
 } as Record<string, string>));
-const suggested = computed(() => state.inventory.header?.suggestions?.[state.selected || ""] || []);
-const matches = computed(() => {
-  const q = query.value.trim().toLocaleLowerCase();
-  return state.inventory.entities.filter((e) => `${e.name} ${e.id} ${e.area || ""} ${e.device || ""}`.toLocaleLowerCase().includes(q));
-});
-const entityItem = (id: string): HeaderItem => ({ type: "entity", entity: id, content: "state", icon: "auto", show: "always" });
+// What adding a built-in item puts in the bar: the Wi-Fi signal and the battery start as their icon alone, always shown.
+const builtinItem = (type: string): HeaderItem => (type === "wifi" || type === "battery" ? { type, content: "icon", show: "always" } : { type });
+// The battery only on a screen that has one (firmware 0.41.0): its hello said so, or its board has one.
+// The items of the plugins this screen runs (docs/PLUGINS.md).
+const fromPlugins = computed(() => (plugins.pluginsEnabled ? plugins.barItemsFor(scr.currentScreen) : []));
+const pluginItem = (item: string): HeaderItem => ({ type: "plugin", item });
+const builtins = computed(() => (inv.inventory.header?.builtin || []).filter((b) => b.type !== "battery" || scr.currentScreen?.battery));
 </script>
 
 <template>
-  <div class="dr-head">
-    <span class="av" style="background: var(--seg); color: var(--ink-2); font-size: 18px">＋</span>
-    <span class="tx"><b>{{ t("editor.topbar.add.title") }}</b><small>{{ t("editor.topbar.add.slots", { used: topbarItems().length }, topbarMax()) }}</small></span>
-    <button type="button" class="icon-btn" :aria-label="t('editor.common.close')" @click="closeInspector">✕</button>
-  </div>
-  <div class="dr-body">
+  <div class="topbar-add">
     <div class="f">
       <span class="f-label">{{ t("editor.topbar.add.builtin") }}</span>
       <div class="options">
-        <button v-for="b in state.inventory.header?.builtin || []" :key="b.type" type="button" class="option" :disabled="taken.has(itemKey({ type: b.type }))" @click="addTopbarItem({ type: b.type })">
-          <span class="mdi">{{ glyph(iconNamed(BUILTIN_ICONS[b.type])?.cp || "F0150") }}</span>
-          <span class="tx"><strong>{{ b.label }}</strong><small>{{ taken.has(itemKey({ type: b.type })) ? t("editor.topbar.add.added") : samples[b.type] }}</small></span>
+        <button v-for="b in builtins" :key="b.type" type="button" class="option" :disabled="taken.has(itemKey(builtinItem(b.type)))" @click="topbar.addTopbarItem(builtinItem(b.type))">
+          <span class="mdi">{{ glyph(STATUS_CODES[b.type] || entities.iconNamed(BUILTIN_ICONS[b.type])?.cp || "F0150") }}</span>
+          <span class="tx"><strong>{{ b.label }}</strong><small>{{ taken.has(itemKey(builtinItem(b.type))) ? t("editor.topbar.add.added") : samples[b.type] }}</small></span>
         </button>
       </div>
     </div>
-    <div v-if="suggested.length" class="f">
-      <span class="f-label">{{ t("editor.topbar.add.suggestions") }}</span>
+    <div v-if="fromPlugins.length" class="f">
+      <span class="f-label">{{ t("editor.topbar.add.plugins") }}</span>
       <div class="options">
-        <button v-for="s in suggested" :key="itemKey(s.item)" type="button" class="option" :disabled="taken.has(itemKey(s.item))" @click="addTopbarItem(s.item)">
-          <span class="mdi">{{ glyph(s.icon || automaticIcon(s.item.entity!)) }}</span>
-          <span class="tx"><strong>{{ s.label }}</strong><small>{{ taken.has(itemKey(s.item)) ? t("editor.topbar.add.added") : [s.name, s.area].filter(Boolean).join(" · ") }}</small></span>
+        <button v-for="p in fromPlugins" :key="p.item" type="button" class="option" :disabled="taken.has(itemKey(pluginItem(p.item)))" @click="topbar.addTopbarItem(pluginItem(p.item))">
+          <span class="mdi">{{ glyph(p.icon) }}</span>
+          <span class="tx"><strong>{{ p.label }}</strong><small>{{ taken.has(itemKey(pluginItem(p.item))) ? t("editor.topbar.add.added") : p.example || p.plugin }}</small></span>
         </button>
       </div>
     </div>
-    <div class="f">
-      <label class="f-label" for="topbar-search">{{ t("editor.topbar.add.entity") }}</label>
-      <input id="topbar-search" v-model="query" type="search" :placeholder="t('editor.topbar.add.search')" :aria-label="t('editor.topbar.add.search_label')" />
-      <div class="options">
-        <button v-for="e in matches.slice(0, 40)" :key="e.id" type="button" class="option" :disabled="taken.has(itemKey(entityItem(e.id)))" @click="addTopbarItem(entityItem(e.id))">
-          <span class="mdi">{{ glyph(automaticIcon(e.id)) }}</span>
-          <span class="tx"><strong>{{ e.name }}</strong><small>{{ [e.area, e.id].filter(Boolean).join(" · ") }}</small></span>
-        </button>
-        <p v-if="!matches.length" class="hint">{{ t("editor.topbar.add.none_found") }}</p>
-        <p v-else-if="matches.length > 40" class="hint">{{ t("editor.common.results", matches.length) }}</p>
-      </div>
-    </div>
-  </div>
-  <div class="dr-foot">
-    <span class="spacer"></span>
-    <button type="button" class="btn quiet" @click="closeInspector">{{ t("editor.common.cancel") }}</button>
+    <EntityItemPicker id="topbar-search" :taken="(item) => taken.has(itemKey(item))" @pick="topbar.addTopbarItem" />
   </div>
 </template>

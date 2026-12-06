@@ -11,8 +11,11 @@ picker is closed and always shows what Home Assistant has at that moment.
 """
 import json
 
-# LightEntityFeature.EFFECT
-EFFECT_FEATURE = 4
+import catalogue
+import drawn_text
+
+# LightEntityFeature.EFFECT, from Home Assistant's source through the tile catalogue (catalogue/_ha.json).
+EFFECT = catalogue.bits('light', 'EFFECT')
 # Rows the effects page has room for: the effect plus three selects, and two numbers (a Guition shows them all).
 SELECT_ROWS = 3
 NUMBER_ROWS = 2
@@ -29,7 +32,7 @@ OPTIONS_EVENT = 'esphome.screen_options'
 def supports_effects(attrs):
     """Whether the light offers effects: Home Assistant's EFFECT feature and a list to choose from."""
     features = (attrs or {}).get('supported_features')
-    return isinstance(features, int) and bool(features & EFFECT_FEATURE) and isinstance((attrs or {}).get('effect_list'), list)
+    return isinstance(features, int) and bool(features & EFFECT) and isinstance((attrs or {}).get('effect_list'), list)
 
 
 def effect_options(attrs):
@@ -129,7 +132,7 @@ def rows(entity, device, states, entries=None, words=None, icon_of=None, device_
         eid = item['entity_id']
         state = states[eid]
         attrs = state.get('attributes') or {}
-        row = {'e': eid, 'n': _short(names[eid], 32), 's': _short(state.get('state') if isinstance(state.get('state'), str) else '', NAME_LIMIT),
+        row = {'e': eid, 'n': _short(drawn_text.drawable(names[eid]), 32), 's': _short(state.get('state') if isinstance(state.get('state'), str) else '', NAME_LIMIT),
                'c': len(attrs.get('options') or [])}
         icon = icon_of(eid, state.get('state'), attrs, entries.get(eid, item)) if icon_of else None
         if icon:
@@ -142,7 +145,7 @@ def rows(entity, device, states, entries=None, words=None, icon_of=None, device_
         eid = item['entity_id']
         state = states[eid]
         attrs = state.get('attributes') or {}
-        row = {'e': eid, 'n': _short(names[eid], 32), 'lo': _number(attrs.get('min'), 0), 'hi': _number(attrs.get('max'), 100),
+        row = {'e': eid, 'n': _short(drawn_text.drawable(names[eid]), 32), 'lo': _number(attrs.get('min'), 0), 'hi': _number(attrs.get('max'), 100),
                'st': _number(attrs.get('step'), 1)}
         value = _number(state.get('state'), None)
         if value is not None:
@@ -208,3 +211,29 @@ def _number(value, fallback):
     if number != number or number in (float('inf'), float('-inf')):
         return fallback
     return int(number) if number.is_integer() else round(number, 3)
+
+
+def choices(entity, device, states, entries=None, words=None, device_name=None):
+    """What a light's presets may set beside its colour (the editor's preset popover): its effects, and the rows of its
+    effects page with every choice they have: a select's options, a number's range. A light group has no device, so its
+    effects alone. The rows in the page's order, all of them (the page shows the first few)."""
+    attrs = (states.get(entity) or {}).get('attributes') or {}
+    selects, numbers = siblings(entity, device, states)
+    entries = entries or {}
+    names = {}
+    for item in selects + numbers:
+        names[item['entity_id']] = strip_device_name(entity_name(item['entity_id'], entries.get(item['entity_id'], item), states, words), device_name)
+    rows = []
+    for item in _order(selects, PREFERRED_SELECTS, names) + _order(numbers, PREFERRED_NUMBERS, names):
+        eid = item['entity_id']
+        entry = entries.get(eid, item)
+        state = states[eid]
+        a = state.get('attributes') or {}
+        row = {'e': eid, 'n': names[eid], 'key': entry.get('translation_key') or '', 'kind': eid.split('.', 1)[0]}
+        if eid.startswith('select.'):
+            row.update(options=[str(o) for o in a.get('options') or [] if isinstance(o, str)], value=state.get('state'))
+        else:
+            row.update(min=_number(a.get('min'), 0), max=_number(a.get('max'), 100), step=_number(a.get('step'), 1),
+                       value=_number(state.get('state'), None))
+        rows.append(row)
+    return {'effects': effect_options(attrs) if supports_effects(attrs) else [], 'rows': rows}

@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'screen_manager/app'))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 from firmware import Firmware  # noqa: E402
 
 HAS_AIOHTTP = importlib.util.find_spec('aiohttp') is not None
@@ -20,21 +19,22 @@ if HAS_AIOHTTP:
 PROFILE = {'board': 'cyd', 'name': 'kitchen', 'friendly_name': 'Kitchen', 'wifi_ssid': 'ssid', 'wifi_password': 'password'}
 
 # Stands in for the ESPHome CLI: it logs, and `compile` writes the factory image where ESPHome 2026.6 puts it
-# (PlatformIO: <build>/<node>/.pioenvs/<node>/, native ESP-IDF: <build>/<node>/build/). FAKE_LAYOUT=none writes
-# nothing, FAKE_EXIT makes it fail, FAKE_SLEEP keeps it busy.
+# (PlatformIO: <build>/<node>/.pioenvs/<node>/, native ESP-IDF: <build>/<node>/build/). Its switches are in the ESPHOME_
+# family, the one a build passes on (firmware.build_environment). ESPHOME_FAKE_LAYOUT=none writes
+# nothing, ESPHOME_FAKE_EXIT makes it fail, ESPHOME_FAKE_SLEEP keeps it busy.
 FAKE_CLI = '''#!{python}
 import os, sys, time
 from pathlib import Path
 stage, profile = [arg for arg in sys.argv[1:] if arg != '--quiet'][:2]
 profile = Path(profile)
 print('INFO Reading configuration ' + profile.name, flush=True)
-time.sleep(float(os.environ.get('FAKE_SLEEP', '0')))
-if os.environ.get('FAKE_EXIT'):
+time.sleep(float(os.environ.get('ESPHOME_FAKE_SLEEP', '0')))
+if os.environ.get('ESPHOME_FAKE_EXIT'):
     print('ERROR Compiling ' + profile.stem + ' failed', flush=True)
-    sys.exit(int(os.environ['FAKE_EXIT']))
+    sys.exit(int(os.environ['ESPHOME_FAKE_EXIT']))
 if stage == 'compile':
     build = Path(os.environ['ESPHOME_BUILD_PATH']) / profile.stem
-    folder = {{'pio': build / '.pioenvs' / profile.stem, 'idf': build / 'build'}}.get(os.environ.get('FAKE_LAYOUT', 'pio'))
+    folder = {{'pio': build / '.pioenvs' / profile.stem, 'idf': build / 'build'}}.get(os.environ.get('ESPHOME_FAKE_LAYOUT', 'pio'))
     if folder:
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'firmware.bin').write_bytes(b'app')
@@ -50,7 +50,8 @@ def fake_cli(folder):
     cli = bin_dir / 'esphome'
     cli.write_text(FAKE_CLI.format(python=sys.executable))
     cli.chmod(0o755)
-    return {'PATH': f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+    # No compile cache from GitHub before these builds (build_cache, app 0.4.49): tests stay off the network.
+    return {'PATH': f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}", 'ESP_SCREENS_BUILD_CACHE': 'off'}
 
 
 class DownloadChecks(unittest.TestCase):
@@ -109,6 +110,16 @@ class DownloadChecks(unittest.TestCase):
             self.assertEqual(f.factory_image(profile), images[1])
 
 
+class BoardChips(unittest.TestCase):
+    def test_every_board_names_the_chip_its_firmware_is_built_for(self):
+        # The browser flasher refuses a board of another chip; the P4 boards' Wi-Fi co-processor (an ESP32-C6 under
+        # esp32_hosted) is not the chip the image is for.
+        from core import BOARD_KEYS, SHAPES
+        chips = {board: SHAPES[board].get('chip') for board in BOARD_KEYS}
+        self.assertTrue(set(chips.values()) <= {'ESP32', 'ESP32-S3', 'ESP32-P4'}, chips)
+        self.assertEqual((chips['cyd'], chips['guition'], chips['jc8012p4a1']), ('ESP32', 'ESP32-S3', 'ESP32-P4'))
+
+
 class DownloadJobs(unittest.IsolatedAsyncioTestCase):
     async def test_the_download_target_builds_and_offers_the_factory_image(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, fake_cli(tmp)):
@@ -127,8 +138,35 @@ class DownloadJobs(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((name, path.read_bytes()), ('kitchen.factory.bin', b'\xe9factory-kitchen'))
             self.assertEqual((f.installed, f.downloaded), (set(), {'kitchen.yaml'}))
 
+    async def test_a_screen_flashed_from_the_browser_counts_as_installed(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, fake_cli(tmp)):
+            f = Firmware(Path(tmp) / 'esphome', Path(tmp) / 'data')
+            f.install({**PROFILE, 'target': 'download'})
+            with self.assertRaisesRegex(ValueError, 'Build the firmware first'):
+                f.flashed('kitchen.yaml')
+            await f.task
+            with self.assertRaisesRegex(ValueError, 'Build the firmware first'):
+                f.flashed('kitchen.yaml')  # built, but the page never fetched the image
+            f.image('kitchen.yaml')
+            for name in ('../secrets.yaml', 'missing.yaml', None):
+                with self.assertRaises(ValueError):
+                    f.flashed(name)
+            self.assertEqual(f.flashed('kitchen.yaml'), {'file': 'kitchen.yaml', 'installed': True})
+            self.assertEqual((f.installed, f.downloaded), ({'kitchen.yaml'}, set()))
+
+    async def test_the_status_names_the_chip_each_profile_is_built_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Firmware(Path(tmp) / 'esphome', Path(tmp) / 'data')
+            f.create(PROFILE)
+            f.create({**PROFILE, 'board': 'guition', 'name': 'hall', 'friendly_name': 'Hall'})
+            (Path(tmp) / 'esphome' / 'other.yaml').write_text('esphome:\n  name: other\n')
+            status = f.status()
+            self.assertEqual(status['profiles'], [{'file': 'hall.yaml', 'chip': 'ESP32-S3'},
+                                                  {'file': 'kitchen.yaml', 'chip': 'ESP32'}, {'file': 'other.yaml'}])
+            self.assertEqual({key: board['chip'] for key, board in status['boards'].items()}.get('cyd'), 'ESP32')
+
     async def test_a_build_without_a_factory_image_fails_instead_of_offering_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {**fake_cli(tmp), 'FAKE_LAYOUT': 'none'}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {**fake_cli(tmp), 'ESPHOME_FAKE_LAYOUT': 'none'}):
             f = Firmware(Path(tmp) / 'esphome', Path(tmp) / 'data')
             f.install({**PROFILE, 'target': 'download'})
             await f.task
@@ -139,7 +177,7 @@ class DownloadJobs(unittest.IsolatedAsyncioTestCase):
                 f.image('kitchen.yaml')
 
     async def test_the_native_esp_idf_layout_is_found_too(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {**fake_cli(tmp), 'FAKE_LAYOUT': 'idf'}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {**fake_cli(tmp), 'ESPHOME_FAKE_LAYOUT': 'idf'}):
             f = Firmware(Path(tmp) / 'esphome', Path(tmp) / 'data')
             f.install({**PROFILE, 'target': 'download'})
             await f.task
@@ -152,7 +190,7 @@ class DownloadJobs(unittest.IsolatedAsyncioTestCase):
             f.install({**PROFILE, 'target': 'download'})
             await f.task
             path, _ = f.image('kitchen.yaml')
-            with patch.dict(os.environ, {'FAKE_EXIT': '1'}):
+            with patch.dict(os.environ, {'ESPHOME_FAKE_EXIT': '1'}):
                 f.start({'file': 'kitchen.yaml', 'action': 'build'})
                 with self.assertRaisesRegex(ValueError, 'still being built'):
                     f.image('kitchen.yaml')
@@ -180,7 +218,7 @@ class DownloadJobs(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(HAS_AIOHTTP, 'Run using .venv-portal/bin/python for server tests')
 class DownloadRoute(unittest.IsolatedAsyncioTestCase):
     async def test_the_page_downloads_the_built_file_and_the_card_says_so(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {**fake_cli(tmp), 'FAKE_SLEEP': '0.3',
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {**fake_cli(tmp), 'ESPHOME_FAKE_SLEEP': '0.3',
                                                                            'ESPHOME_CONFIG': str(Path(tmp) / 'esphome')}):
             m = Manager(fake_ha(), Path(tmp) / 'screens.json')
             async with TestClient(TestServer(create_app(m, True))) as client:
@@ -190,12 +228,17 @@ class DownloadRoute(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(refused.status, 403, 'CSRF like every other change')
                 response = await client.post('/api/firmware/profiles', headers=headers, json={**PROFILE, 'target': 'download'})
                 self.assertEqual(response.status, 200)
-                self.assertEqual((await response.json())['job']['action'], 'download')
+                build = (await response.json())['build']
+                self.assertEqual((build['action'], build['by'], build['state']), ('download', 'install', 'running'))
                 url = '/api/firmware/profiles/kitchen.yaml/download'
                 early = await client.get(url)
                 self.assertEqual(early.status, 400)
                 self.assertIn('still being built', (await early.json())['error'])
-                await m.firmware.task
+                await m.build_queue.idle()
+                ended = (await (await client.get('/api/inventory?light=1')).json())['line']
+                self.assertEqual([(b['id'], b['state']) for b in ended], [(build['id'], 'success')])
+                log = await (await client.get(f"/api/firmware/builds/{build['id']}/log")).json()
+                self.assertIn('Succeeded: download', log['logs'])
                 self.assertEqual((await (await client.get('/api/firmware')).json())['downloads'], ['kitchen.yaml'])
                 pending = (await (await client.get('/api/inventory?light=1')).json())['pending']
                 self.assertEqual([(p['file'], p['installed'], p['downloaded']) for p in pending], [('kitchen.yaml', False, False)])
@@ -207,6 +250,12 @@ class DownloadRoute(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await download.read(), b'\xe9factory-kitchen')
                 pending = (await (await client.get('/api/inventory?light=1')).json())['pending']
                 self.assertEqual([(p['file'], p['installed'], p['downloaded']) for p in pending], [('kitchen.yaml', False, True)])
+                flashed = '/api/firmware/profiles/kitchen.yaml/flashed'
+                self.assertEqual((await client.post(flashed)).status, 403, 'CSRF like every other change')
+                self.assertEqual((await client.post(flashed, headers=headers)).status, 200)
+                pending = (await (await client.get('/api/inventory?light=1')).json())['pending']
+                self.assertEqual([(p['file'], p['installed'], p['downloaded']) for p in pending], [('kitchen.yaml', True, False)])
+                self.assertEqual((await client.post('/api/firmware/profiles/other.yaml/flashed', headers=headers)).status, 400)
                 self.assertEqual((await client.get('/api/firmware/profiles/other.yaml/download')).status, 400)
                 self.assertNotEqual((await client.get('/api/firmware/profiles/..%2Fsecrets.yaml/download')).status, 200)
 
