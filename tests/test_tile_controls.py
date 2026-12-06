@@ -7,10 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools'))
-import profiles  # noqa: E402
 sys.path.insert(0, str(ROOT / 'screen_manager/app'))
-sys.path.insert(0, str(ROOT / 'tests'))
 from core import CONTROLS, controls_catalogue, min_firmware, packets, resolve_controls, screen_options, state_message, validate_layout
 import tile_icons
 import test_portal
@@ -22,8 +19,8 @@ class ControlChoices(unittest.TestCase):
     def test_catalogue_offers_each_domain_its_sets_plus_none(self):
         catalogue = controls_catalogue()
         self.assertEqual(catalogue['media_player']['default'], 'volume')
-        self.assertEqual([c['key'] for c in catalogue['media_player']['choices']], ['volume', 'playback', 'none'])
-        self.assertEqual([c['key'] for c in catalogue['climate']['choices']], ['setpoint', 'mode', 'none'])
+        self.assertEqual([c['key'] for c in catalogue['media_player']['choices']], ['volume', 'playback', 'volume_playback', 'none'])
+        self.assertEqual([c['key'] for c in catalogue['climate']['choices']], ['setpoint', 'mode', 'setpoint_mode', 'none'])
         for domain in ('climate', 'switch', 'vacuum', 'cover', 'media_player'):
             self.assertIn(domain, catalogue)
         self.assertNotIn('sensor', catalogue)
@@ -35,6 +32,22 @@ class ControlChoices(unittest.TestCase):
         for entity, choice in (('cover.a', 'volume'), ('sensor.a', 'toggle'), ('switch.a', 'brightness'), ('climate.a', 42), ('light.a', 'run')):
             with self.assertRaises(ValueError):
                 validate_layout({'title': 'T', 'tiles': [{'entity': entity, 'options': {'size': 'wide', 'controls': choice}}]})
+
+    def test_cover_tilt_choices_roundtrip_without_a_new_schema(self):
+        import page_layout
+        from layout_migrations import migrate_legacy
+        for choice in ('tilt', 'buttons_tilt', 'position_tilt'):
+            old = validate_layout({'title': 'Covers', 'tiles': [
+                {'entity': 'cover.test', 'options': {'size': 'full', 'controls': choice}}]})
+            record = migrate_legacy(old, page_layout.Grid())
+            document = page_layout.validate_document(record['layout'], page_layout.Grid())
+            tiles = page_layout.compile_tiles(document, page_layout.Grid())
+            self.assertEqual(tiles[0]['options']['controls'], choice)
+            self.assertEqual(resolve_controls(tiles[0]), choice)
+            self.assertEqual(min_firmware(old), (0, 3, 1))
+            self.assertFalse(page_layout.legacy_compatible(document, page_layout.Grid()))
+            with self.assertRaises(page_layout.LayoutError):
+                page_layout.legacy_projection(record)
 
     def test_wide_cards_get_the_default_set_only_in_the_standard_layout(self):
         self.assertEqual(resolve_controls({'entity': 'climate.a', 'options': {'size': 'wide'}}), 'setpoint')
@@ -52,7 +65,7 @@ class ControlChoices(unittest.TestCase):
         msg = state_message(0, {'entity': 'media_player.sonos', 'name': '', 'options': {'size': 'wide'}}, states)
         self.assertEqual(msg['o'], {'size': 'wide', 'controls': 'volume'})
         self.assertIs(msg['a']['is_volume_muted'], False)
-        self.assertNotIn('assumed_state', msg['a'])
+        self.assertIs(msg['a']['assumed_state'], True, "a player's power keys follow it, as in Home Assistant's dialog")
         msg = state_message(1, {'entity': 'cover.curtain', 'name': '', 'options': {'size': 'wide', 'controls': 'none', 'background': 'blue'}}, states)
         self.assertEqual(msg['o'], {'size': 'wide', 'background': 'blue'}, 'an explicit none is not sent; the stored choice stays')
         self.assertEqual(msg['a']['device_class'], 'curtain')
@@ -76,11 +89,8 @@ class ControlChoices(unittest.TestCase):
         self.assertTrue(used <= carried, used - carried)
         self.assertTrue(set(tile_icons.CONTROL_GLYPHS) <= set(tile_icons.GLYPHS))
         self.assertEqual(set(tile_icons.editor()['controls']), set(tile_icons.CONTROL_GLYPHS))
-        for name in ('guition-4848s040.yaml', 'home-like-2432s028.yaml', 'packages/guition.yaml', 'packages/cyd.yaml'):
-            text = profiles.text(name)
-            for code in used:
-                self.assertIn(f'"\\U000{code}"', text, (name, code))
-            self.assertIn('runtime_tiles::control_font = id(sublabel_big)->get_lv_font();', text, name)
+        # Every board's fonts carry GLYPHS (tools/generate_icons.py --check); the keys drawn in the control font are read
+        # from the real firmware in web/wasm/test_cover_keys.mjs.
 
 
 @unittest.skipUnless(HAS_AIOHTTP, 'Run using .venv-portal/bin/python for server tests')

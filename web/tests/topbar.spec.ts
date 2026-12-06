@@ -1,6 +1,6 @@
 // The top bar rules: the same wording and arithmetic as header_bar.h in the firmware.
 import { describe, expect, it } from "vitest";
-import { agoText, BAR_METRICS, barGaps, barLayout, clockText, dateText, dotted, itemKey } from "../src/model/topbar";
+import { agoText, LOOK_BARS, barGaps, barLayout, barMetricsFor, clockText, dateText, dotted, itemKey } from "../src/model/topbar";
 import type { HeaderItem } from "../src/types";
 
 describe("words for the time since a change", () => {
@@ -49,7 +49,7 @@ describe("the bar's geometry", () => {
   it("drops items from the left when the name needs its room", () => {
     const items: HeaderItem[] = Array.from({ length: 6 }, (_, i) => ({ type: "entity", entity: `sensor.s${i}` }));
     const view = () => ({ icon: "F050F", text: "1234.5 °C", shown: true });
-    const lay = barLayout(items, BAR_METRICS.cyd, "Living room", view);
+    const lay = barLayout(items, LOOK_BARS.compact, "Living room", view);
     expect(lay.parts).toHaveLength(6);
     expect(lay.placed.length).toBeLessThan(6);
     expect(lay.dropped.size).toBe(6 - lay.placed.length);
@@ -61,7 +61,7 @@ describe("the bar's geometry", () => {
   it("keeps a hidden item out of the bar and gives the dial its own width", () => {
     const items: HeaderItem[] = [{ type: "entity", entity: "binary_sensor.door" }, { type: "analog" }];
     const view = (item: HeaderItem) => (item.type === "analog" ? { analog: true, shown: true } : { icon: "F050F", text: "Open", shown: false });
-    const lay = barLayout(items, BAR_METRICS.guition, "Home", view);
+    const lay = barLayout(items, LOOK_BARS.standard, "Home", view);
     expect(lay.placed.map((p) => p.index)).toEqual([1]);
     expect(lay.placed[0].dial).toBeGreaterThan(0);
   });
@@ -72,7 +72,16 @@ describe("the bar's geometry", () => {
     expect(short.endsWith("...")).toBe(true);
     expect(short.length).toBeLessThan("A very long living room name".length);
   });
-  it("keys an item by its whole definition", () => {
-    expect(itemKey({ type: "entity", entity: "a", content: "state" })).toBe('{"type":"entity","entity":"a","content":"state"}');
+  it("keys an item by what it shows, never by its id (app 0.4.1)", () => {
+    expect(itemKey({ id: "x", type: "entity", entity: "a", content: "state" })).toBe(itemKey({ type: "entity", entity: "a" }));
+    expect(itemKey({ type: "entity", entity: "a", show: "active" })).not.toBe(itemKey({ type: "entity", entity: "a" }));
+  });
+  it("takes a board's own fonts and margin where the add-on gives them (boards.json)", () => {
+    // The Waveshare 7B sets its home key to 26 by hand: its mark is 18, not the 24 its density would give.
+    const shape = { width: 1024, dpi: 170, look: "standard", fonts: { headline: 27, sublabel_big: 21, icon_mini: 26, icon_home: 26 }, spacing: { margin: 16 } };
+    expect(barMetricsFor(shape)).toMatchObject({ width: 992, name: 27, text: 21, icon: 26, inset: 16, mark: 18 });
+    // A half rounds to the even neighbour, as ESPHome's substitutions round.
+    expect(barMetricsFor({ ...shape, fonts: { icon_home: 12 } }).mark).toBe(8);
+    expect(barMetricsFor({ width: 480, dpi: 170, look: "standard" })).toMatchObject({ name: 27, inset: 16, mark: 24 });
   });
 });

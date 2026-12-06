@@ -6,8 +6,9 @@ device registry keeps the version ESPHome reported, "<project version> (ESPHome 
 now falls back to that. Only a plain X.Y.Z counts, as before: "0.2.65-dev" is no release.
 
 Each screen in the inventory says what that means for the editor: `firmware_known`, `tile_limit`, `full_page` and
-`page_tiles_repeat` (the contract with web/src/store.ts).
+`page_tiles_repeat` (the contract with web/src/stores/screen.ts).
 """
+from manager_fixtures import with_screen_grid
 import importlib.util
 from pathlib import Path
 import sys
@@ -16,8 +17,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'screen_manager/app'))
-sys.path.insert(0, str(ROOT / 'tests'))
-import camera_feed  # noqa: E402
+import picture_question  # noqa: E402
 from core import (alert_targets, discover_screens, firmware_features, known_firmware, parse_firmware, registry_firmware,  # noqa: E402
                   screen_firmware, tile_limit)
 import updates  # noqa: E402
@@ -51,9 +51,12 @@ class Versions(unittest.TestCase):
 
     def test_what_a_firmware_may_be_offered(self):
         self.assertEqual([tile_limit(v) for v in (None, (0, 2, 6), (0, 2, 7), (0, 2, 61), (0, 2, 62), (0, 3, 0))], [10, 10, 20, 20, 48, 48])
-        self.assertEqual(firmware_features((0, 2, 64)), {'tile_limit': 48, 'full_page': True, 'page_tiles_repeat': False})
-        self.assertEqual(firmware_features((0, 2, 65)), {'tile_limit': 48, 'full_page': True, 'page_tiles_repeat': True})
-        self.assertEqual(firmware_features(None), {'tile_limit': 10, 'full_page': False, 'page_tiles_repeat': False})
+        self.assertEqual(firmware_features((0, 2, 64)), {'tile_limit': 48, 'page_limit': 8, 'full_page': True, 'page_tiles_repeat': False, 'entity_tiles_repeat': False, 'no_title': False, 'climate_range': False})
+        self.assertEqual(firmware_features((0, 2, 65)), {'tile_limit': 48, 'page_limit': 8, 'full_page': True, 'page_tiles_repeat': True, 'entity_tiles_repeat': False, 'no_title': False, 'climate_range': False})
+        self.assertEqual(firmware_features((0, 16, 0)), {'tile_limit': 48, 'page_limit': 8, 'full_page': True, 'page_tiles_repeat': True, 'entity_tiles_repeat': True, 'no_title': False, 'climate_range': False})
+        self.assertEqual(firmware_features((0, 17, 0)), {'tile_limit': 48, 'page_limit': 8, 'full_page': True, 'page_tiles_repeat': True, 'entity_tiles_repeat': True, 'no_title': True, 'climate_range': False})
+        self.assertTrue(firmware_features((0, 19, 0))['climate_range'])
+        self.assertEqual(firmware_features(None), {'tile_limit': 10, 'page_limit': 8, 'full_page': False, 'page_tiles_repeat': False, 'entity_tiles_repeat': False, 'no_title': False, 'climate_range': False})
 
     def test_discovery_falls_back_to_the_registry(self):
         registry = [{'entity_id': 'text.hall_tile_settings', 'platform': 'esphome', 'original_name': 'Tile settings', 'device_id': 'd1'},
@@ -70,10 +73,10 @@ class Versions(unittest.TestCase):
         restarting = {'id': 'text.hall', 'name': 'Hall', 'node': 'hall', 'online': True, 'board': 'guition',
                       'firmware': 'unknown', 'firmware_known': '0.2.63'}
         self.assertEqual(alert_targets([restarting]), ([restarting], []))
-        self.assertTrue(camera_feed.can_show(restarting))
+        self.assertTrue(picture_question.draws_pictures(restarting))
         unknown = {**restarting, 'firmware_known': None}
         self.assertEqual(alert_targets([unknown])[1], [(unknown, 'firmware unknown')])
-        self.assertFalse(camera_feed.can_show(unknown))
+        self.assertFalse(picture_question.draws_pictures(unknown))
 
 
 def tiles(count, prefix='light.l'):
@@ -91,7 +94,7 @@ class Saving(unittest.IsolatedAsyncioTestCase):
             ha.devices[0]['sw_version'] = sw_version
         if not online:
             ha.states['text.screen']['state'] = 'unavailable'
-        return Manager(ha, Path(tmp) / 'screens.json')
+        return Manager(with_screen_grid(ha), Path(tmp) / 'screens.json')
 
     async def test_an_offline_screen_keeps_its_features(self):
         with tempfile.TemporaryDirectory() as tmp:

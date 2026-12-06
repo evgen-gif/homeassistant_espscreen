@@ -9,7 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'screen_manager/app'))
+sys.path.insert(1, str(ROOT / 'tools'))
 import claude_skill  # noqa: E402
+import profiles  # noqa: E402
 import tile_icons  # noqa: E402
 from core import (ALERT_EVENT, ALERT_FIELDS, ALERT_LIMITS, ALERT_MIN_FIRMWARE, AUTO_STANDBY_MIN_FIRMWARE, BROADCAST_DISMISS,  # noqa: E402
                   BROADCAST_SHOW, CONTROLS, DISPLAYS, TILE_BACKGROUNDS, TILE_EVENTS, TILE_RESULT_EVENT,
@@ -41,8 +43,13 @@ class SkillText(unittest.TestCase):
             self.assertIn(needle, text)
         for name, kind, *_ in ALERT_FIELDS:
             self.assertRegex(text, rf'\| `{name}` \| ', name)
-        for field, limit in ALERT_LIMITS['guition'].items():
-            self.assertIn(f"CYD {ALERT_LIMITS['cyd'][field]} · Guition {limit} bytes", text)
+        # Each look's limit with the catalog's names of its boards, once each, in the catalog's order.
+        names = {look: list(dict.fromkeys(entry['name'] for board, entry in profiles.CATALOG.items()
+                                          if profiles.look(board) == look)) for look in ('compact', 'standard')}
+        said = {look: ', '.join(names[look][:-1]) + ' and ' + names[look][-1] for look in names}
+        self.assertTrue(said['compact'].startswith('CYD'))
+        for field, limit in ALERT_LIMITS['standard'].items():
+            self.assertIn(f"{said['compact']} {ALERT_LIMITS['compact'][field]} · {said['standard']} {limit} bytes", text)
         for name, item in TILE_BACKGROUNDS.items():
             if item['color']:
                 self.assertIn(f'`{name}`', text)
@@ -53,7 +60,7 @@ class SkillText(unittest.TestCase):
             self.assertIn(f'`{entity}`', standby)
         self.assertIn(AUTO_STANDBY_MIN_FIRMWARE, standby)
         # Wake and Sleep (0.2.53): the buttons, when they arrived, and how to press several at once.
-        for entity in ('button.<screen>_wake', 'button.<screen>_sleep'):
+        for entity in ('button.<screen>_wake', 'button.<screen>_motion', 'button.<screen>_sleep'):
             self.assertIn(f'`{entity}`', standby)
         self.assertIn(f'Firmware {WAKE_SLEEP_MIN_FIRMWARE} or newer', standby)
         # Dark mode (0.2.63): the switch and the firmware that has it.
@@ -81,25 +88,32 @@ class SkillText(unittest.TestCase):
     def test_every_yaml_example_parses(self):
         import yaml
         blocks = re.findall(r'```yaml\n(.*?)```', claude_skill.text(), re.S)
-        self.assertEqual(len(blocks), 11)
+        self.assertEqual(len(blocks), 13)
         parsed = [yaml.safe_load(block) for block in blocks]
         # Tiles first (0.2.51): putting one on a screen, and ordering a page.
         self.assertEqual(parsed[0]['actions'][0]['event'], 'esp_screens_add_tile')
         self.assertEqual(set(parsed[0]['actions'][0]['event_data']), {'screen', 'entity'})
-        # The energy cards' example (SDS fork): a power flow with its companions; the rest keep their places.
-        energy = parsed.pop(1)
-        self.assertEqual(energy['actions'][0]['event'], 'esp_screens_add_tile')
-        self.assertEqual(energy['actions'][0]['event_data']['display'], 'energy')
         self.assertEqual(parsed[1]['actions'][0]['event'], 'esp_screens_order_tiles')
         self.assertEqual(set(parsed[1]['actions'][0]['event_data']), {'screen', 'page', 'entities'})
         self.assertEqual(parsed[2]['actions'][0]['event'], BROADCAST_SHOW)
         self.assertEqual(set(parsed[2]['actions'][0]['event_data']), {name for name, *_ in ALERT_FIELDS})
-        self.assertEqual(set(parsed[3]['actions'][0]['data']), {name for name, *_ in ALERT_FIELDS}, 'the per-screen action needs all seven')
-        self.assertEqual(parsed[4][0]['wait_for_trigger'][0]['event_type'], ALERT_EVENT)
-        choose = parsed[5]['actions'][0]['choose']
+        # One screen through the event (0.2.133): `screen` with a camera, which the screen's own action cannot take.
+        one = parsed[3]['actions'][0]
+        self.assertEqual(one['event'], BROADCAST_SHOW)
+        self.assertEqual((one['event_data']['screen'], one['event_data']['camera']), ('kitchen-screen', 'camera.front_door'))
+        self.assertEqual(set(parsed[4]['actions'][0]['data']), {name for name, *_ in ALERT_FIELDS}, 'the per-screen action needs all seven')
+        # Two buttons (firmware 0.3.3+): the second button's text and both colours, through the event.
+        choice = parsed[5]['actions'][0]['event_data']
+        self.assertEqual((choice['button2_text'], choice['button_color'], choice['button2_color']), ('Not now', 'green', 'red'))
+        self.assertEqual(parsed[6][0]['wait_for_trigger'][0]['event_type'], ALERT_EVENT)
+        choose = parsed[7]['actions'][0]['choose']
         self.assertEqual([option['sequence'][0]['event'] for option in choose], [BROADCAST_SHOW, BROADCAST_DISMISS])
+        # Open a page (0.2.102): the per-screen action with its one field.
+        opened = parsed[8]['actions'][0]
+        self.assertTrue(opened['action'].startswith('esphome.') and opened['action'].endswith('_show_page'))
+        self.assertEqual(opened['data'], {'page': '3f9a0c1d2e4b5a67'})  # the page's id, in quotes: text whatever its characters
         # Wake on motion for one screen, Sleep for two, each branch on its own trigger.
-        buttons = parsed[6]
+        buttons = parsed[9]
         options = buttons['actions'][0]['choose']
         self.assertEqual({trigger['id'] for trigger in buttons['triggers']}, {option['conditions'][0]['id'] for option in options})
         pressed = []
@@ -108,10 +122,10 @@ class SkillText(unittest.TestCase):
             self.assertEqual(step['action'], 'button.press')
             targets = step['target']['entity_id']
             pressed.append([targets] if isinstance(targets, str) else targets)
-        self.assertTrue(all(entity.startswith('button.') and entity.endswith('_wake') for entity in pressed[0]))
+        self.assertTrue(all(entity.startswith('button.') and entity.endswith('_motion') for entity in pressed[0]))
         self.assertTrue(all(entity.startswith('button.') and entity.endswith('_sleep') for entity in pressed[1]))
         self.assertGreater(len(pressed[1]), 1, 'shows how to reach several screens at once')
-        awake = parsed[7]
+        awake = parsed[10]
         self.assertEqual(awake['mode'], 'restart')
         branch = awake['actions'][0]
         self.assertEqual((branch['then'][0]['action'], branch['else'][0]['action']), ('switch.turn_off', 'switch.turn_on'))
@@ -120,7 +134,7 @@ class SkillText(unittest.TestCase):
         conditions = {branch['if'][0]['entity_id']} | {c['entity_id'] for c in branch['if'][1]['conditions']}
         self.assertEqual(watched, conditions, 'the automation reacts to every entity its condition reads')
         # Dark mode at night (0.2.63): one automation that turns the switch on at one time and off at the other.
-        night = parsed[8]
+        night = parsed[11]
         self.assertEqual({trigger['id'] for trigger in night['triggers']}, {'night', 'day'})
         branch = night['actions'][0]
         self.assertEqual((branch['if'][0]['condition'], branch['if'][0]['id']), ('trigger', 'night'))
@@ -140,14 +154,21 @@ class Archive(unittest.TestCase):
             self.assertEqual(bundle.read('esp-screens/SKILL.md').decode('utf8'), claude_skill.text())
 
 
+def home_assistant(folder):
+    """A folder that is a Home Assistant configuration, as /homeassistant is under the Supervisor."""
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    Path(folder, 'configuration.yaml').write_text('default_config:\n')
+    return folder
+
+
 class Install(unittest.TestCase):
     def test_status_install_update(self):
         with tempfile.TemporaryDirectory() as tmp:
-            target = claude_skill.skill_dir(tmp)
+            target = claude_skill.skill_dir(home_assistant(tmp))
             self.assertEqual(target, Path(tmp) / '.claude' / 'skills' / 'esp-screens')
-            self.assertEqual(claude_skill.status(target), {'installed': False, 'current': False, 'path': str(target)})
+            self.assertEqual(claude_skill.status(target), {'installed': False, 'current': False, 'path': str(target), 'home_assistant': True})
             first = claude_skill.install(target)
-            self.assertEqual(first, {'installed': True, 'current': True, 'path': str(target), 'restart': True})
+            self.assertEqual(first, {'installed': True, 'current': True, 'path': str(target), 'home_assistant': True, 'restart': True})
             self.assertEqual((target / 'SKILL.md').read_text(encoding='utf8'), claude_skill.text())
             self.assertEqual(sorted(p.name for p in target.iterdir()), ['SKILL.md'], 'no temp file left behind')
             self.assertFalse(claude_skill.install(target)['restart'], 'the skills folder already existed')
@@ -157,16 +178,27 @@ class Install(unittest.TestCase):
 
     def test_a_new_skill_next_to_existing_skills_needs_no_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
+            home_assistant(tmp)
             (Path(tmp) / '.claude' / 'skills' / 'other').mkdir(parents=True)
             self.assertFalse(claude_skill.install(claude_skill.skill_dir(tmp))['restart'])
             self.assertTrue((Path(tmp) / '.claude' / 'skills' / 'other').is_dir(), 'other skills untouched')
 
     def test_a_folder_that_cannot_be_written_gives_a_message(self):
         with tempfile.TemporaryDirectory() as tmp:
+            home_assistant(tmp)
             (Path(tmp) / '.claude').write_text('a file, not a folder')
             with self.assertRaises(ValueError) as caught:
                 claude_skill.install(claude_skill.skill_dir(tmp))
             self.assertIn("Couldn't write the skill", str(caught.exception))
+
+    def test_an_app_without_home_assistant_writes_nothing(self):
+        # As the video integration (GitHub #357): an app in Docker on its own offers the zip for claude.ai only.
+        with tempfile.TemporaryDirectory() as tmp:
+            target = claude_skill.skill_dir(tmp)
+            self.assertFalse(claude_skill.status(target)['home_assistant'])
+            with self.assertRaises(ValueError):
+                claude_skill.install(target)
+            self.assertFalse((Path(tmp) / '.claude').exists(), 'nothing written')
 
 
 @unittest.skipUnless(HAS_AIOHTTP, 'Run using .venv-portal/bin/python for server tests')
@@ -178,10 +210,10 @@ class Endpoint(unittest.IsolatedAsyncioTestCase):
             changed = asyncio.Event()
         with tempfile.TemporaryDirectory() as tmp:
             manager = Manager(HA(), Path(tmp) / 'data' / 'screens.json')
-            manager.skill_dir = claude_skill.skill_dir(Path(tmp) / 'config')
+            manager.skill_dir = claude_skill.skill_dir(home_assistant(Path(tmp) / 'config'))
             async with TestClient(TestServer(create_app(manager, True))) as client:
                 full = await (await client.get('/api/inventory')).json()
-                self.assertEqual(full['claude_skill'], {'installed': False, 'current': False, 'path': str(manager.skill_dir)})
+                self.assertEqual(full['claude_skill'], {'installed': False, 'current': False, 'path': str(manager.skill_dir), 'home_assistant': True})
                 self.assertNotIn('claude_skill', await (await client.get('/api/inventory?light=1')).json())
                 download = await client.get('/api/claude-skill.zip')
                 self.assertEqual(download.status, 200)
@@ -192,9 +224,9 @@ class Endpoint(unittest.IsolatedAsyncioTestCase):
                 refused = await client.post('/api/claude-skill')
                 self.assertEqual(refused.status, 403, 'CSRF like every other change')
                 response = await client.post('/api/claude-skill', headers={'X-Screen-CSRF': full['csrf']})
-                self.assertEqual(await response.json(), {'installed': True, 'current': True, 'path': str(manager.skill_dir), 'restart': True})
+                self.assertEqual(await response.json(), {'installed': True, 'current': True, 'path': str(manager.skill_dir), 'home_assistant': True, 'restart': True})
                 self.assertTrue((manager.skill_dir / 'SKILL.md').is_file())
-                (Path(tmp) / 'blocked').write_text('a file, not a folder')
+                (home_assistant(Path(tmp) / 'blocked') / '.claude').write_text('a file, not a folder')
                 manager.skill_dir = claude_skill.skill_dir(Path(tmp) / 'blocked')
                 failed = await client.post('/api/claude-skill', headers={'X-Screen-CSRF': full['csrf']})
                 self.assertEqual(failed.status, 400)

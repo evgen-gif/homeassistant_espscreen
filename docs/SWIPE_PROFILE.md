@@ -9,7 +9,8 @@ measure it again. ESPHome 2026.6.2, LVGL 9.5, bench boards on USB.
   only; release builds never carry it). Without the define every hook in
   `components/smart_display/swipe_profile.h` is an empty inline.
 - One INFO line per page switch, tag `swipe_prof`, times in ms from the swipe (`show_page`):
-  `skel` CPU of the swipe pass, `fill` CPU of the later fill steps (`steps`), `first` swipe to
+  `fill` CPU of the swipe pass (firmware 0.2.93+: the whole page; before: `skel` for the
+  skeleton pass and `fill` with `steps` for the later fill steps), `first` swipe to
   the first frame on the glass, `done` swipe to the frame that completes the page, `gap` the
   longest main-loop gap until then (touch is polled once per loop), `frames` per LVGL refresh
   `+start:layout/render/flush:flush calls:pixels`, `slots` CPU per card, `parts` CPU per step
@@ -23,7 +24,7 @@ measure it again. ESPHome 2026.6.2, LVGL 9.5, bench boards on USB.
   every `ms`; `"back": 150` swipes straight back, `"cards": 3` changes the fill step). It runs
   inside `lv_timer_handler` instead of the touch loop; both land in the same loop iteration.
 
-Layout on the bench Guition (the owner's): 10 tiles on 2 pages. Page 1: climate, analog clock
+Layout on a bench Guition: 10 tiles on 2 pages. Page 1: climate, analog clock
 without background, two scripts, wide light with a mini slider. Page 2: script, vacuum, two
 scripts, wide light with brightness controls.
 
@@ -98,3 +99,40 @@ frame; the owner preferred speed.
   29 ms flush), about 110 ms.
 - A wide card that alternates between a mini slider and a control panel in the same slot still
   costs about 20 ms CPU per switch (real geometry and font changes).
+
+## Update: firmware 0.2.93 (app 0.2.109)
+
+The skeleton and the fill in steps are gone: `show_page` places the page and draws every card
+in the same pass, and the refresh after it puts the complete page on the glass in one frame
+while the old page stays until then. The steps were introduced above so the loop could poll
+touch between them; after the content pass shrank (57 ms CPU for a page on the Guition, 29 ms
+on the CYD in build 7) the visible fill cost more in feel than the blocked touch did. The
+`swipe_prof` line lost `skel` and `steps`; `fill` is the whole pass. The frame counts in the
+table above are therefore two for a switch now (the old page, then the new one), not three or
+four. A fade or a slide stays out for the reason measured above: a screen-wide animation is a
+full software redraw per frame, 50 to 110 ms on these boards.
+
+## Update: firmware 0.3.2, kept and prepared pages
+
+A board with PSRAM now keeps every page it has built and builds them all before the first page opens
+([KEPT_PAGES.md](KEPT_PAGES.md)). Measured on the 4-inch Guition with an eight-page stress layout (median, ms):
+
+| Build | fill | first | slots drawn |
+| --- | --- | --- | --- |
+| Firmware 0.2.104 (app 0.2.133), every page built on the switch | 49 | 134 | every card |
+| Firmware 0.3.1, every page built on the switch | 54 | 134 | every card |
+| Firmware 0.3.2, first tour after the start | 28 | 104 | only a card whose tile changed |
+
+`first` still holds the frame itself, which the cards cannot shorten: 55 to 70 ms of rendering and 20 to 25 ms of
+flush for most pages, about 200 ms for a page with a graph and a sun path. The media card over the whole page went
+from 250 ms to 90 ms, as its cover is kept.
+
+Two things this round found about measuring:
+
+- `swipe_test` is now handled before the add-on's session is checked, so a bench script can send it again (since
+  firmware 0.3.0 it sat behind the session and never ran). It does not count as using the screen: "Back to page 1"
+  brings an untouched screen home in the middle of a test. The screen's own `show_page` action counts as use and gives
+  the same `swipe_prof` lines.
+- The firmware 0.2.104 comparison above came from that firmware on the same board with the add-on's legacy delivery,
+  which sent it only four of the eight pages, so only those four pages are compared.
+

@@ -1,100 +1,44 @@
 #include "screen_text_en.h"
 // clang++ -std=c++17 -Wall -Wextra -Werror -I. tests/test_camera_view.cpp -o /tmp/test_camera_view && /tmp/test_camera_view
+// The rhythm's rules (camera_view.h): nothing loads between two quick page turns, and the tiles' pictures load while
+// the tiles are there to be seen. The rhythm's constants themselves are read by picture_loader.h, whose test drives them.
 #include "../components/smart_display/camera_view.h"
 #include <cassert>
 
 using namespace camera_view;
 
 int main() {
-  Feed feed;
-  assert(!feed.open() && !feed.should_ask(0) && !feed.should_load(0));
+  // Nothing loads between two quick page turns.
+  assert(!settled(10500, 10000) && settled(10000 + SETTLE_MS, 10000));
 
-  // Opening asks at once; a link that does not come is asked for again after ASK_AGAIN_MS.
-  feed.open("camera.front_door");
-  assert(feed.should_ask(1000));
-  feed.ask(1000);
-  assert(!feed.should_ask(1000 + ASK_AGAIN_MS - 1));
-  assert(feed.should_ask(1000 + ASK_AGAIN_MS));
+  // Pictures load while the tiles are seen (GitHub #161): a screen in use, whatever its levels.
+  assert(tiles_seen(true, false, 0) && tiles_seen(true, true, 0));
+  // In standby the dimmed tiles are seen without a screensaver over them, from SEEN_LEVEL % on.
+  assert(tiles_seen(false, false, SEEN_LEVEL) && tiles_seen(false, false, 40));
+  assert(!tiles_seen(false, false, SEEN_LEVEL - 1) && !tiles_seen(false, false, 0));
+  // A screensaver covers them, the clock as much as a camera, at any level.
+  assert(!tiles_seen(false, true, 40) && !tiles_seen(false, true, 100));
 
-  // A link loads at once, then every REFRESH_MS from the start of the last load.
-  feed.link("http://192.168.1.2:8098/camera/abcdefghijklmnopqrstuvwx.jpg");
-  assert(!feed.should_ask(2000) && feed.should_load(2000));
-  feed.start(2000);
-  assert(!feed.should_load(2100) && !feed.should_ask(2100));
-  feed.finish(2300, true);
-  assert(feed.shown && !feed.should_load(2000 + REFRESH_MS - 1) && feed.should_load(2000 + REFRESH_MS));
-
-  // A load that ends near the next start still leaves GAP_MS for touch and drawing before the next one.
-  const uint32_t slow_end = 5000 + REFRESH_MS - 100;
-  feed.start(5000);
-  feed.finish(slow_end, true);
-  assert(!feed.should_load(5000 + REFRESH_MS) && !feed.should_load(slow_end + GAP_MS - 1) && feed.should_load(slow_end + GAP_MS));
-  // An ordinary load keeps the rhythm: the next start is REFRESH_MS after this one, however quickly it ended.
-  feed.start(20000);
-  feed.finish(20000 + REFRESH_MS / 2, true);
-  assert(!feed.should_load(20000 + REFRESH_MS - 1) && feed.should_load(20000 + REFRESH_MS));
-
-  // Failures keep the link until MAX_FAILURES in a row; then a new link is asked for, the image stays shown.
-  uint32_t now = 10000;
-  for (uint8_t i = 0; i < MAX_FAILURES; ++i) {
-    assert(!feed.url.empty());
-    feed.start(now);
-    feed.finish(now + 100, false);
-    now += REFRESH_MS;
-  }
-  assert(feed.url.empty() && feed.shown && feed.should_ask(now));
-
-  // An app without an image answers an empty link: nothing loads, and the view asks again later.
-  feed.ask(now);
-  feed.link("");
-  assert(feed.empty && !feed.should_load(now) && !feed.should_ask(now + 1) && feed.should_ask(now + ASK_AGAIN_MS));
-
-  // A success after a failure starts the count again.
-  feed.link("http://192.168.1.2:8098/camera/abcdefghijklmnopqrstuvwx.jpg");
-  feed.start(now); feed.finish(now + 10, false);
-  feed.start(now + REFRESH_MS); feed.finish(now + REFRESH_MS + 10, true);
-  assert(feed.failures == 0 && !feed.url.empty());
-
-  // Opening another camera forgets everything of the last one; millis() 0 still counts as a start.
-  feed.open("image.doorbell_snapshot");
-  assert(feed.url.empty() && !feed.shown && feed.should_ask(0));
-  feed.link("http://h/camera/x.jpg");
-  feed.start(0);
-  feed.finish(10, true);
-  assert(!feed.should_load(REFRESH_MS - 1) && feed.should_load(REFRESH_MS + 1));
-
-  // An album cover (firmware 0.2.64+) loads once per link: it stays on screen, never refreshed on a clock.
-  Feed cover;
-  cover.open("media_player.office", true);
-  assert(cover.once && cover.should_ask(0));
-  cover.ask(0);
-  cover.link("http://h/camera/cover.bmp");
-  assert(cover.should_load(100));
-  cover.start(100);
-  cover.finish(400, true);
-  assert(cover.loaded && cover.shown && !cover.should_load(400 + GAP_MS) && !cover.should_load(400 + 10 * REFRESH_MS) && !cover.should_ask(400 + ASK_AGAIN_MS));
-  // A failed load is tried again after the gap; three failures forget the link so the card asks for a new one.
-  cover.link("http://h/camera/cover2.bmp");
-  assert(!cover.loaded && cover.should_load(1000));
-  cover.start(1000); cover.finish(1100, false);
-  assert(!cover.should_load(1100 + GAP_MS - 1) && cover.should_load(1100 + GAP_MS));
-  cover.start(2000); cover.finish(2100, false);
-  cover.start(3000); cover.finish(3100, false);
-  assert(cover.url.empty() && cover.should_ask(3100));
-  // A new link (a new picture in Home Assistant) loads again, once.
-  cover.ask(3100);
-  cover.link("http://h/camera/cover3.bmp");
-  cover.start(3200); cover.finish(3500, true);
-  assert(cover.loaded && !cover.should_load(3500 + 10 * REFRESH_MS));
-  // A player without a picture (or an app from before covers) answers an empty link: asked once, then left alone.
-  Feed bare;
-  bare.open("media_player.radio", true);
-  bare.ask(0);
-  bare.link("");
-  assert(bare.empty && !bare.should_ask(ASK_AGAIN_MS) && !bare.should_ask(100 * ASK_AGAIN_MS) && !bare.should_load(ASK_AGAIN_MS));
-  // A camera feed keeps its clock: open() without the flag.
-  Feed live;
-  live.open("camera.front_door");
-  assert(!live.once);
+  // A failed load is tried again after the gap, and a link that fails MAX_FAILURES times in a row is asked for anew:
+  // the loader's rules, whose numbers come from here.
+  assert(GAP_MS < REFRESH_MS && ASK_AGAIN_MS > REFRESH_MS && ASK_AGAIN_MAX_MS > ASK_AGAIN_MS && MAX_FAILURES >= 2);
+  // A picture starts loading only with no finger down and the pages standing still for SETTLE_MS.
+  static_assert(may_load(false, 10000, 10000 - SETTLE_MS) && !may_load(true, 10000, 0));
+  static_assert(!may_load(false, 10000, 10000 - SETTLE_MS + 1));
+  // The tiles' pictures (GitHub #161): those on the glass load while the tiles are seen and nothing covers them...
+  static_assert(pictures_on_glass(true, false, false));
+  static_assert(!pictures_on_glass(true, true, false) && !pictures_on_glass(true, false, true));  // a card, a full view
+  static_assert(!pictures_on_glass(false, false, false));  // a screensaver, or dark
+  // ...and a kept page's are fetched ahead only while the screen is in use and nothing else is busy; whether each one
+  // fits is the store's spare room, per picture (tests/test_pictures_ahead.cpp, GitHub #415).
+  static_assert(pictures_ahead(true, true, false, 0));
+  static_assert(!pictures_ahead(false, true, false, 0));  // dimmed: what is not seen waits for a screen in use
+  static_assert(!pictures_ahead(true, false, false, 0) && !pictures_ahead(true, true, true, 0));
+  static_assert(!pictures_ahead(true, true, false, 1));  // a busy screen fetches nothing ahead
+  // A dimmed screen without a screensaver still shows its tiles, so their pictures on the glass load (tiles_seen).
+  static_assert(pictures_on_glass(tiles_seen(false, false, 30), false, false));
+  // A picture card's name and the live picture's copy of it: left, as wide as the content, one line high, at the bottom.
+  static_assert(name_box(200, 120, 20).x == 0 && name_box(200, 120, 20).y == 100);
+  static_assert(name_box(200, 120, 20).w == 200 && name_box(200, 120, 20).h == 20);
   return 0;
 }

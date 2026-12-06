@@ -6,7 +6,10 @@ the three icon fonts of both board profiles and builds the editor font
 fonts/materialdesignicons-webfont.ttf. Firmware 0.2.18+ carries every glyph here.
 """
 
+import contextvars
+import json
 import re
+from pathlib import Path
 
 from i18n import t
 
@@ -77,6 +80,8 @@ GROUPS = (
         ('speaker-multiple', 'F0D38', 'Speakers'),
         ('soundbar', 'F17DB', 'Soundbar'),
         ('headphones', 'F02CB', 'Headphones'),
+        ('microphone', 'F036C', 'Microphone'),
+        ('phone', 'F03F2', 'Phone'),
         ('piano', 'F067D', 'Piano'),
         ('guitar-acoustic', 'F0771', 'Guitar'),
         ('television', 'F0502', 'TV'),
@@ -167,6 +172,8 @@ GROUPS = (
         ('briefcase', 'F00D6', 'Work'),
         ('car', 'F010B', 'Car'),
         ('bike', 'F00A3', 'Bike'),
+        ('bus', 'F00E7', 'Bus'),
+        ('train', 'F052C', 'Train'),
         ('airplane', 'F001D', 'Vacation'),
         ('map-marker', 'F034E', 'Location'),
     )),
@@ -186,12 +193,23 @@ GROUPS = (
         ('alert-outline', 'F002A', 'Warning'),
         ('cog', 'F0493', 'Settings'),
         ('broom', 'F00E2', 'Cleaning'),
+        ('diabetes', 'F1126', 'Diabetes'),
     )),
 )
 
 # Glyphs the firmware draws itself (weather conditions, sun, checkmark, direct controls) that the picker does not offer.
 FIXED = (
     ('alert-circle-outline', 'F05D6'),
+    ('puzzle-outline', 'F0A66'),  # a plugin: the settings page's Plugins row, a plugin tile's placeholder
+    # A remote's keypad (firmware 0.22.0): the ring's arrows up and down beside chevron-left/-right, Back, Home,
+    # Play/Pause and the volume keys.
+    ('chevron-up', 'F0143'),
+    ('chevron-down', 'F0140'),
+    ('arrow-u-left-top', 'F17B3'),
+    ('play-pause', 'F040E'),
+    ('volume-plus', 'F075D'),
+    ('volume-minus', 'F075E'),
+    ('volume-mute', 'F075F'),
     ('check', 'F012C'),
     # Direct controls on wide cards (firmware 0.2.19+).
     ('pause', 'F03E4'),
@@ -207,9 +225,17 @@ FIXED = (
     ('home-map-marker', 'F05F8'),
     ('plus', 'F0415'),
     ('minus', 'F0374'),
+    # A player's input key: Home Assistant's icon for `source` (more-info-media_player, mdiLoginVariant), drawn the same
+    # by exit-to-app in this font.
+    ('exit-to-app', 'F0206'),
+    # A player's power key (firmware 0.39.0): Home Assistant's icon for turn_on and turn_off (computeMediaControls).
+    ('power-standby', 'F0906'),
     ('chevron-left', 'F0141'),
     ('chevron-right', 'F0142'),
     ('close', 'F0156'),
+    # The calendar card (firmware 0.56.0): the view key's arrow and an event's place on its sheet.
+    ('menu-down', 'F035D'),
+    ('map-marker-outline', 'F07D9'),
     # Back button of every overlay (firmware 0.2.37+).
     ('arrow-left', 'F004D'),
     ('sun-snowflake-variant', 'F1A79'),
@@ -229,8 +255,23 @@ FIXED = (
     ('monitor', 'F0379'),
     ('information-outline', 'F02FD'),
     ('restart', 'F0709'),
+    # Calibrate touch, beside it on a resistive panel (firmware 0.2.96+): the crosses the wizard draws.
+    ('crosshairs', 'F01A3'),
     # A light that is off, as Home Assistant shows one without an icon of its own (firmware 0.2.53+).
     ('lightbulb-off', 'F0E4F'),
+    # A media player's card and library (firmware 0.24.0+): shuffle and repeat, and an artist and a folder without a
+    # picture of their own (media_library.CLASS_ICONS).
+    ('shuffle-variant', 'F049F'),
+    ('repeat', 'F0456'),
+    ('repeat-once', 'F0458'),
+    ('account-music', 'F0803'),
+    ('folder', 'F024B'),
+    # An icon that stands in a text (firmware 0.70.0, drawn_text.EMOJI): the emoji a birthday or a party in a calendar
+    # is written with, which no other icon of the set can stand for.
+    ('cake-variant', 'F00EB'),
+    ('gift', 'F0E44'),
+    ('party-popper', 'F1056'),
+    ('star', 'F04CE'),
 )
 
 # Home Assistant's own default icons for the domains a tile or the top bar shows (frontend/get_icons, `entity_component`,
@@ -238,6 +279,13 @@ FIXED = (
 # closed blind, a playing speaker, a battery at 40 %, a phone's tracker on the router (app 0.2.67). The firmware fonts carry them, so a tile shows the icon Home Assistant shows; a name missing here, such as
 # one a later Home Assistant adds, keeps the screen's own default. Not pickable in the editor.
 HA_DEFAULTS = (
+    # Home Assistant's calendar icons (homeassistant/components/calendar/icons.json): on while an event runs, off else.
+    ('calendar-blank', 'F00EE'),
+    ('calendar-check', 'F00EF'),
+    # Home Assistant's to-do list icon (homeassistant/components/todo/icons.json).
+    ('clipboard-list', 'F10D4'),
+    # A text's (text/icons.json; an input_text has none of its own and takes its frontend's FALLBACK_DOMAIN_ICONS one).
+    ('form-textbox', 'F060E'),
     ('account-arrow-right', 'F0B53'),
     ('air-filter', 'F0D43'),
     ('air-humidifier', 'F1099'),
@@ -325,6 +373,13 @@ HA_DEFAULTS = (
     ('radioactive', 'F043C'),
     ('ray-vertex', 'F0445'),
     ('roller-shade', 'F1A6B'),
+    # An automation (firmware 0.7.0+), as Home Assistant draws it on, off and unavailable.
+    ('robot', 'F06A9'),
+    ('robot-confused', 'F169F'),
+    ('robot-off', 'F16A7'),
+    # A remote (firmware 0.22.0+), as Home Assistant draws it on and off (remote/icons.json).
+    ('remote', 'F0454'),
+    ('remote-off', 'F0EC4'),
     ('script-text-play', 'F1727'),
     ('security', 'F0483'),
     ('shield', 'F0498'),
@@ -370,30 +425,88 @@ HA_DEFAULTS = (
     ('wifi', 'F05A9'),
     ('window-closed', 'F05AE'),
     ('window-open', 'F05B1'),
+    # A humidifier's modes (firmware 0.42.0+), as Home Assistant draws them (humidifier/icons.json); a mode of the
+    # integration's own takes Home Assistant's default, circle-medium.
+    ('baby-carriage', 'F068F'),
+    ('circle-medium', 'F09DE'),
+    ('leaf', 'F032A'),
+    ('power-sleep', 'F0904'),
+    ('refresh-auto', 'F18F2'),
+    ('rocket-launch', 'F14DE'),
+    # A water heater's operation modes (firmware 0.72.0+, water_heater/icons.json); eco and performance are above.
+    ('finance', 'F081F'),
+    ('fire-circle', 'F1807'),
+    ('heat-wave', 'F1A45'),
 )
 
 # Pickable icons by name, and every glyph the firmware fonts contain.
 ICONS = {name: (codepoint, label) for _, icons in GROUPS for name, codepoint, label in icons}
 GLYPHS = {**{name: codepoint for name, (codepoint, _) in ICONS.items()}, **dict(FIXED), **dict(HA_DEFAULTS)}
 
+# A screen with room for them takes icons of its own beside this set, up to MOST_ICONS in all (docs/ICONS.md): they are
+# compiled into that screen's firmware (screen_icons.py), so what a screen can draw differs per screen. MDI_TABLE names
+# every icon there is, written by tools/generate_icons.py.
+MOST_ICONS = 500
+MDI_TABLE = Path(__file__).with_name('mdi_icons.json')
+_mdi = None
+
+def mdi():
+    """Every Material Design icon: {name: [codepoint, xMin, yMin, xMax, yMax]}, read the first time it is asked for."""
+    global _mdi
+    if _mdi is None:
+        _mdi = json.loads(MDI_TABLE.read_text())['icons']
+    return _mdi
+
+def known(name):
+    """Whether this is the name of a Material Design icon: what a tile may have chosen, on any screen."""
+    return isinstance(name, str) and (name in GLYPHS or name in mdi())
+
+def room():
+    """How many icons of its own a screen with room for them may have."""
+    return max(0, MOST_ICONS - len(GLYPHS))
+
+# The icons of its own the screen being served has on its glass ({name: codepoint}), for this task only: the manager sets
+# it around everything that is sent to one screen. Elsewhere (the editor's lists) it is empty.
+_own = contextvars.ContextVar('tile_icons_own', default={})
+
+def own_icons():
+    return _own.get()
+
+class carrying:
+    """`with carrying(icons):` the screen these are for draws these icons as well."""
+    def __init__(self, icons):
+        self.icons, self.token = icons, None
+    def __enter__(self):
+        self.token = _own.set(self.icons)
+    def __exit__(self, *_):
+        _own.reset(self.token)
+
+def carried(name):
+    """Codepoint of an icon the screen being served can draw, else None."""
+    return (GLYPHS.get(name) or own_icons().get(name)) if isinstance(name, str) else None
+
 # Mirrors runtime_tiles::icon_for() so the editor mockup shows what the screen draws.
-DEFAULTS = {'light': 'lightbulb', 'climate': 'air-conditioner', 'vacuum': 'robot-vacuum', 'fan': 'fan',
-            'cover': 'window-shutter', 'scene': 'sofa', 'script': 'sofa', 'sensor': 'gauge', 'binary_sensor': 'gauge',
+DEFAULTS = {'light': 'lightbulb', 'climate': 'air-conditioner', 'humidifier': 'air-humidifier', 'water_heater': 'water-boiler', 'vacuum': 'robot-vacuum', 'fan': 'fan',
+            'cover': 'window-shutter', 'scene': 'sofa', 'script': 'sofa', 'automation': 'robot', 'remote': 'remote', 'sensor': 'gauge', 'binary_sensor': 'gauge',
             'timer': 'timer-outline', 'person': 'account', 'camera': 'cctv', 'image': 'cctv', 'screen': 'clock-outline'}
 # The cards the screen brings itself: one icon per entity, not per domain.
-BUILTIN_TILES = {'screen.clock': 'clock-outline', 'screen.settings': 'cog', **{f'screen.page_{n}': 'arrow-right' for n in range(1, 9)}}
+BUILTIN_TILES = {'screen.clock': 'clock-outline', 'screen.settings': 'cog', 'screen.map': 'map-marker', 'screen.call': 'phone', **{f'screen.page_{n}': 'arrow-right' for n in range(1, 9)}}
+# The energy card's icon (app 0.4.77), Home Assistant's Energy panel's, and the template tile's (app 0.4.9x): never drawn big, since the card is its diagram (or its text) on
+# every size, so it stays out of the big icon font.
+DIAGRAM_TILES = {'screen.energy': 'lightning-bolt', 'screen.text': 'format-list-bulleted'}
 FALLBACK = 'power'
 # The large icon font of a card that takes the whole page (firmware 0.2.62+): what the screen draws on its own for a
 # domain, a state or a built-in card, at 64 px on the Guition and 40 px on the CYD. Kept to these so the CYD's flash
 # stays free; a chosen icon outside this set shows at its usual size in the big circle.
-BIG_GLYPHS = tuple(dict.fromkeys(list(DEFAULTS.values()) + list(BUILTIN_TILES.values()) + ['lightbulb-off', FALLBACK] +
+BIG_GLYPHS = tuple(dict.fromkeys(list(DEFAULTS.values()) + list(BUILTIN_TILES.values()) + ['lightbulb-off', 'robot-off', 'robot-confused', 'remote-off', 'air-humidifier-off', 'water-boiler-off', 'calendar-check', 'calendar-blank', FALLBACK] +
                                  ['weather-sunny', 'weather-night', 'weather-cloudy', 'weather-partly-cloudy', 'weather-rainy',
                                   'weather-pouring', 'weather-snowy', 'weather-snowy-rainy', 'weather-fog', 'weather-hail',
                                   'weather-lightning', 'weather-lightning-rainy', 'weather-windy', 'alert-circle-outline',
                                   'weather-sunset-up', 'weather-sunset-down']))
 CONTROL_GLYPHS = ('play', 'pause', 'stop', 'skip-next', 'skip-previous', 'volume-high', 'volume-off', 'arrow-up', 'arrow-down',
-                  'arrow-expand-horizontal', 'arrow-collapse-horizontal', 'home-map-marker', 'plus', 'minus', 'chevron-left',
-                  'chevron-right', 'close', 'power', 'fire', 'snowflake')
+                  'blinds', 'blinds-open', 'arrow-expand-horizontal', 'arrow-collapse-horizontal', 'home-map-marker', 'plus', 'minus', 'chevron-left',
+                  'chevron-right', 'close', 'power', 'fire', 'snowflake', 'sun-snowflake-variant', 'thermostat-auto', 'water-percent', 'fan',
+                  'dots-horizontal', 'blinds-horizontal', 'roller-shade')
 WEATHER = {'sunny': 'weather-sunny', 'clear-night': 'weather-night', 'cloudy': 'weather-cloudy',
            'partlycloudy': 'weather-partly-cloudy', 'rainy': 'weather-rainy', 'pouring': 'weather-pouring',
            'snowy': 'weather-snowy', 'snowy-rainy': 'weather-snowy-rainy', 'fog': 'weather-fog', 'hail': 'weather-hail',
@@ -401,7 +514,10 @@ WEATHER = {'sunny': 'weather-sunny', 'clear-night': 'weather-night', 'cloudy': '
            'windy-variant': 'weather-windy', 'exceptional': 'alert-circle-outline'}
 
 # Domains whose icon the screen draws from the state itself: a weather condition, the sun above or below the horizon.
-OWN_ICON_DOMAINS = frozenset(('weather', 'sun', 'screen'))
+OWN_ICON_DOMAINS = frozenset(('weather', 'sun', 'screen', 'calendar'))
+# Home Assistant's frontend's FALLBACK_DOMAIN_ICONS (src/data/icons.ts), for the types whose integration has no icon of
+# its own in its icons.json: the last step of its domainIcon before the bookmark.
+FALLBACK_DOMAIN_ICONS = {'input_text': 'form-textbox', 'text': 'form-textbox'}
 # Home Assistant's icon resources ({'entity_component': ..., 'entity': ...}), set by the app when it reads them; empty keeps
 # the tables of earlier releases.
 HA_ICONS = {}
@@ -482,6 +598,8 @@ def ha_default_icon(entity_id, state, attributes, entry, icons):
         component = (icons.get('entity_component') or {}).get(domain) or {}
         device_class = (attributes or {}).get('device_class')
         icon = icon_for_state(state, (isinstance(device_class, str) and component.get(device_class)) or component.get('_'))
+    if not icon and domain in FALLBACK_DOMAIN_ICONS:
+        return FALLBACK_DOMAIN_ICONS[domain]
     return icon[4:] if isinstance(icon, str) and icon.startswith('mdi:') else None
 
 def default_glyph(entity_id, state, attributes, entry=None, icons=None):
@@ -489,12 +607,12 @@ def default_glyph(entity_id, state, attributes, entry=None, icons=None):
     if entity_id.split('.', 1)[0] in OWN_ICON_DOMAINS:
         return None
     name = ha_default_icon(entity_id, state, attributes, entry, HA_ICONS if icons is None else icons)
-    return GLYPHS.get(name) if name else None
+    return carried(name) if name else None
 
 def ha_icon(attributes):
     """Codepoint of Home Assistant's own `mdi:` icon when the firmware carries it, else None."""
     icon = attributes.get('icon') if isinstance(attributes, dict) else None
-    return GLYPHS.get(icon[4:]) if isinstance(icon, str) and icon.startswith('mdi:') else None
+    return carried(icon[4:]) if isinstance(icon, str) and icon.startswith('mdi:') else None
 
 def label_key(name):
     """The translation key of an icon's label ('ceiling-light'), or of a group's ('Media and music')."""
@@ -507,8 +625,13 @@ def editor():
                                   for name, codepoint, _ in icons]}
                        for group, icons in GROUPS],
             'defaults': {domain: GLYPHS[name] for domain, name in DEFAULTS.items()}, 'fallback': GLYPHS[FALLBACK],
-            'builtin': {entity: GLYPHS[name] for entity, name in BUILTIN_TILES.items()},
+            'builtin': {entity: GLYPHS[name] for entity, name in {**BUILTIN_TILES, **DIAGRAM_TILES}.items()},
             'weather': {state: GLYPHS[name] for state, name in WEATHER.items()},
             'sun': {'above_horizon': GLYPHS['weather-sunset-down'], 'below_horizon': GLYPHS['weather-sunset-up']},
+            # A calendar draws Home Assistant's icon of its state (firmware 0.56.0, runtime_tiles icon_for).
+            'calendar': {'on': GLYPHS['calendar-check'], 'off': GLYPHS['calendar-blank']},
             # Glyphs of the direct controls on wide cards, so the mockup previews them.
-            'controls': {name: GLYPHS[name] for name in CONTROL_GLYPHS}}
+            'controls': {name: GLYPHS[name] for name in CONTROL_GLYPHS},
+            # What every screen carries beyond the groups, offered on a screen with room for icons of its own (the
+            # 4 MB boards keep the groups): the words are the icons' own names.
+            'more': [{'name': name, 'cp': GLYPHS[name], 'label': name.replace('-', ' ')} for name in sorted(set(GLYPHS) - set(ICONS))]}

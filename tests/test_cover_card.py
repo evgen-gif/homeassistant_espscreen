@@ -7,8 +7,9 @@
   Assistant showed "unknown" and ESP Screens could not change it.
 - While a screen restarts its device name sensor reads "unavailable", which the app took for the device name.
 """
+from firmware_sources import runtime_source
+from manager_fixtures import with_screen_grid
 import importlib.util
-import re
 import sys
 import tempfile
 import unittest
@@ -18,12 +19,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import profiles  # noqa: E402
 sys.path.insert(0, str(ROOT / 'screen_manager/app'))
-sys.path.insert(0, str(ROOT / 'tests'))
 from core import ATTRS, cover_related, discover_screens, extras, state_message  # noqa: E402
+import core  # noqa: E402
+import page_layout  # noqa: E402
 
 HAS_AIOHTTP = importlib.util.find_spec('aiohttp') is not None
-RUNTIME = (ROOT / 'components/smart_display/runtime_tiles.h').read_text()
-PROFILES = {name: profiles.text(name) for name in ('guition-4848s040.yaml', 'home-like-2432s028.yaml', 'packages/guition.yaml', 'packages/cyd.yaml')}
+RUNTIME = runtime_source()
+PROFILES = {name: profiles.text(name) for name in ('checkout/guition.yaml', 'checkout/cyd.yaml', 'packages/guition.yaml', 'packages/cyd.yaml')}
 BLIND = 'cover.venetianblind_0001'
 
 
@@ -81,7 +83,7 @@ class CoverSync(unittest.IsolatedAsyncioTestCase):
             ha = test_scaling.fake_ha(firmware='0.2.50')
             ha.registry = ha.registry + [{**item} for item in device]
             ha.states.update(states)
-            m = Manager(ha, Path(tmp) / 'screens.json')
+            m = Manager(with_screen_grid(ha), Path(tmp) / 'screens.json')
             m.save('text.screen', {'title': 'Office 1', 'tiles': [{'entity': BLIND, 'name': ''}]})
             self.assertIn('sensor.venetianblind_0001_batterij', m.watched_entities(), 'a battery change wakes the sync')
             self.assertEqual(m.related_entities({'entity': BLIND}), ('sensor.venetianblind_0001_batterij',))
@@ -101,38 +103,58 @@ class CoverSync(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(published, ['sensor.esp_screens_office_1'])
 
 
-class Firmware(unittest.TestCase):
-    def test_a_tap_on_a_cover_opens_the_cover_card(self):
-        event = RUNTIME[RUNTIME.index('inline void event(lv_event_t *event) {'):]
-        event = event[:event.index('\n}\n')]
-        # Since firmware 0.2.58 tile_controls::tap_route decides and event() carries the route out.
-        controls = (ROOT / 'components/smart_display/tile_controls.h').read_text()
-        cards = controls[controls.index('inline bool runtime_card_domain('):]
-        cards = cards[:cards.index('\n}\n')]
-        self.assertIn('d == "cover"', cards, 'covers go to show_detail with the other runtime cards')
-        self.assertIn('if (runtime_card_domain(d)) return {TapRoute::CARD, "", true};', controls)
-        self.assertIn('return d == "light" || d == "climate" || d == "fan" ? Tap{TapRoute::OVERLAY', controls, 'not to the board\'s value overlay any more')
-        self.assertIn('case tile_controls::TapRoute::CARD:', event)
-        self.assertIn('show_detail(w.index);', event)
-        self.assertIn('}else if(d=="cover"){', RUNTIME)
-        self.assertIn('render_cover_detail(t,large,width,height,pad);', RUNTIME)
-        for name, text in PROFILES.items():
-            self.assertIn('if ((domain == "light" || domain == "fan" || domain == "climate") && runtime_tiles::detail) {', text, f'{name}: the preview opens the new card')
+class SlatsOpenAt(unittest.TestCase):
+    """Where a cover's slats stand open (tilt_open): Home Assistant's rule (0 closed, 100 fully open) is the default and
+    never stored; 50 is a tile's choice for a blind closed at 0 and at 100, one way and the other (catalogue/cover.yaml)."""
 
-    def test_the_card_commits_on_release_and_keeps_its_status_line(self):
-        self.assertIn('action("cover.set_cover_position",t.entity,"position",std::to_string(100-percent));', RUNTIME)
-        self.assertIn('action("cover.set_cover_tilt_position",t.entity,"tilt_position",std::to_string(percent));', RUNTIME)
-        self.assertIn('if(cmd>=70 && cmd<130){auto a=tile_controls::key_action(t,cmd-70);', RUNTIME)
-        # The once-a-second tick of an open card must not replace "Open · 60% · Tilt 40%" with the raw state.
-        tick = RUNTIME[RUNTIME.index('inline void tick() {'):]
-        self.assertIn('t.domain()=="cover"?cover_status_line(t):detail_state(t)', tick[:tick.index('if(!enabled)return;')])
-        # A key the cover cannot use stays disabled: it is left out of the keys the tick enables again.
-        self.assertIn('if(key.disabled){lv_obj_add_state(button,LV_STATE_DISABLED);if(detail_action_count && detail_actions[detail_action_count-1]==button)--detail_action_count;}', RUNTIME)
-        # Track and fill share one radius: no layer per redraw on the CYD.
-        self.assertIn('lv_obj_set_style_radius(slider,radius,LV_PART_MAIN);lv_obj_set_style_radius(slider,radius,LV_PART_INDICATOR);', RUNTIME)
-        self.assertIn('next.tilt = number(a["current_tilt_position"]);', RUNTIME)
+    def test_the_app_keeps_50_and_stores_no_default(self):
+        def layout(entity, value):
+            return {'title': 'Home', 'tiles': [{'entity': entity, 'slot': 0, 'options': {'tilt_open': value}}]}
+        self.assertEqual(core.validate_layout(layout('cover.blind', '50'))['tiles'][0]['options'], {'tilt_open': '50'})
+        self.assertEqual(core.validate_layout(layout('cover.blind', 50))['tiles'][0]['options'], {'tilt_open': '50'})
+        self.assertEqual(core.validate_layout(layout('cover.blind', '100'))['tiles'][0].get('options', {}), {})
+        for bad in (layout('cover.blind', '30'), layout('light.a', '50')):
+            with self.assertRaises(ValueError):
+                core.validate_layout(bad)
+        self.assertEqual(list(core.COVER_TILT_OPEN), ['100', '50'])
+        # An event may set it too (esp_screens_add_tile and friends), and the page document carries it as an interaction.
+        self.assertEqual(core.tile_options({'tilt_open': '50'}), {'tilt_open': '50'})
+        self.assertEqual(page_layout.INTERACTION['tilt_open'], 'tilt_open')
+
+    def test_it_reaches_the_screen(self):
+        states = {'cover.blind': {'state': 'open', 'attributes': {'current_tilt_position': 50, 'supported_features': 255}}}
+        message = core.state_message(0, {'entity': 'cover.blind', 'name': '', 'options': {'tilt_open': '50'}}, states)
+        self.assertEqual(message['o']['tilt_open'], '50')
+        # The screen takes it: web/wasm/test_cover_card.mjs (slats open at 50 have their end stop there).
+
+
+class Firmware(unittest.TestCase):
+    """The cover's card is read from the real firmware in web/wasm/test_cover_card.mjs: a tap and a hold open it, its
+    status line (with the tilt the app sends) survives the tick, the slider sends set_cover_position once on release, a
+    key acts, a key at its end stop is faded, and tilt_open 50 moves the slats' end stop. tests/test_tile_controls.cpp
+    holds every domain's tap and hold route, and the percentage helper's directions and masks."""
+
+    def test_the_preview_opens_the_card_a_hold_opens(self):
+        # Rule: the profiles hand the browser preview the firmware's own way to a card (app 0.4.86).
+        for name, text in PROFILES.items():
+            self.assertIn('runtime_tiles::hold_card(index);', text, f'{name}: the preview opens the card a hold opens')
+
+    def test_the_swap_key_starts_over_with_a_new_layout(self):
+        # Kept as a quote until a preview test swaps a small cover tile and sends another layout (the swap key shows on
+        # the smallest cover tiles only): the swap stands by tile index, and a new layout may put another cover at that
+        # index (cancel_layout_input).
+        cancel = RUNTIME[RUNTIME.index('inline void cancel_layout_input(bool invalidate_widgets) {'):]
+        cancel = cancel[:cancel.index('\n}\n')]
+        self.assertIn('cover_swapped.fill(0);', cancel, 'a new layout forgets every swap')
+        self.assertLess(cancel.index('if (invalidate_widgets) {'), cancel.index('cover_swapped.fill(0);'), 'when its cards go')
+
+    def test_a_slider_has_one_radius(self):
+        # Rule: track and fill share one radius, so the CYD draws no layer for each redraw.
+        self.assertIn('lv_obj_set_style_radius(slider,radius,LV_PART_MAIN);lv_obj_set_style_radius(slider,radius,LV_PART_INDICATOR);', RUNTIME,
+                      "a cover slider's track and fill take one radius")
 
     def test_every_setting_number_publishes_a_value_home_assistant_lacks(self):
+        # Rule (core.yaml, which the preview does not run): a setting's number publishes only a value Home Assistant lacks.
         for name, text in PROFILES.items():
             script = text[text.index('- id: apply_screen_settings'):]
             script = script[:script.index('\n  - id: ', 10)]
@@ -140,6 +162,19 @@ class Firmware(unittest.TestCase):
             for number in ('setting_brightness', 'setting_standby_brightness', 'setting_night_brightness', 'setting_standby_seconds', 'setting_auto_home_seconds'):
                 self.assertIn(f'std::make_pair(id({number}),', script, f'{name}: {number}')
             self.assertNotRegex(script, r'if \(id\(setting_\w+\)\.state != ', name)
+
+
+class AwningWithoutFeedback(unittest.TestCase):
+    """An awning whose motor does not report back (Somfy RTS, 433 MHz): Home Assistant's state is "unknown" and
+    assumed_state is true, and its frontend keeps open, stop and close working (data/cover.ts canOpen, canClose)."""
+
+    def test_its_assumed_state_reaches_the_screen(self):
+        import core
+        states = {'cover.awning': {'state': 'unknown', 'attributes': {'friendly_name': 'Awning', 'supported_features': 11,
+                                                                     'device_class': 'awning', 'assumed_state': True}}}
+        message = core.state_message(0, {'entity': 'cover.awning', 'name': ''}, states)
+        self.assertEqual(message['state'], 'unknown')
+        self.assertIs(message['a']['assumed_state'], True)
 
 
 if __name__ == '__main__':

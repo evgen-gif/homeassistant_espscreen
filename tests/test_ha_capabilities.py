@@ -1,9 +1,11 @@
+from manager_fixtures import seed_layout
 """What Home Assistant says an entity can do (app 0.2.67): the editor offers On / off, a small slider, direct controls
 and displays from Home Assistant's own action list, and a save refuses a new setting Home Assistant doesn't support.
 
 SERVICES are real action descriptions (`get_services` of Home Assistant 2026.9.2, trimmed to what the tests use); the
 entities carry the supported_features of real devices. On that installation `local_actions` gave the same answer as
 Home Assistant's `get_services_for_target` for 30 entities out of 30."""
+from manager_fixtures import with_screen_grid
 import asyncio
 import importlib.util
 import json
@@ -14,7 +16,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'screen_manager/app'))
-sys.path.insert(0, str(ROOT / 'tests'))
 import ha_catalogue  # noqa: E402
 from core import validate_layout  # noqa: E402
 
@@ -76,6 +77,18 @@ def caps(entity):
 
 
 class ActionsForAnEntity(unittest.TestCase):
+    def test_a_range_thermostat_offers_its_setpoint_and_one_without_a_temperature_does_not(self):
+        # Firmware 0.19.0 draws a range on the -/+ with the chip for its end, as Home Assistant's tile has its target
+        # temperature feature for one; an older screen gets it without them (core.drawn_controls).
+        state = {'state': 'heat_cool', 'attributes': {'supported_features': 2}}
+        result = ha_catalogue.capabilities('climate.range', ['climate.set_temperature', 'climate.set_hvac_mode'], state, SERVICES)
+        self.assertIn('setpoint', result['controls'])
+        self.assertIn('mode', result['controls'])
+        fan_only = {'state': 'fan_only', 'attributes': {'supported_features': 8}}
+        result = ha_catalogue.capabilities('climate.fan', ['climate.set_temperature', 'climate.set_hvac_mode'], fan_only, SERVICES)
+        self.assertNotIn('setpoint', result['controls'])
+        self.assertIn('mode', result['controls'])
+
     def test_home_assistants_target_filters(self):
         # Every mask of an action must be supported completely: a Sonos lacks on and off, a TV has both.
         self.assertNotIn('media_player.toggle', actions('media_player.sonos'))
@@ -106,6 +119,19 @@ class ActionsForAnEntity(unittest.TestCase):
         self.assertTrue(ha_catalogue.field_matches({'selector': {}}, {}), 'a field without a filter is always there')
 
 
+class CoverTiltCapabilities(unittest.TestCase):
+    def test_tilt_combinations_require_both_groups_of_actions(self):
+        choices = ['cover.open_cover', 'cover.set_cover_position', 'cover.set_cover_tilt_position',
+                   'cover.open_cover_tilt', 'cover.stop_cover_tilt', 'cover.close_cover_tilt']
+        for mask in range(1 << len(choices)):
+            actions = [action for i, action in enumerate(choices) if mask & (1 << i)]
+            controls = ha_catalogue.capabilities('cover.test', actions, {'state': 'open'}, {})['controls']
+            tilt = bool(mask & 60)
+            self.assertEqual('tilt' in controls, tilt)
+            self.assertEqual('buttons_tilt' in controls, tilt and bool(mask & 1))
+            self.assertEqual('position_tilt' in controls, tilt and bool(mask & 2))
+
+
 class WhatTheEditorOffers(unittest.TestCase):
     def test_on_off_follows_home_assistant(self):
         self.assertFalse(caps('media_player.sonos')['toggle'])
@@ -117,12 +143,13 @@ class WhatTheEditorOffers(unittest.TestCase):
 
     def test_small_slider_and_direct_controls(self):
         self.assertEqual(caps('light.hood'), {'toggle': True, 'inline': False, 'controls': ['toggle'], 'displays': ['standard', 'watch']})
-        self.assertEqual((caps('light.bathroom')['inline'], caps('light.bathroom')['controls']), (True, ['toggle', 'brightness']))
+        self.assertEqual((caps('light.bathroom')['inline'], caps('light.bathroom')['controls']), (True, ['toggle', 'brightness', 'presets', 'brightness_presets']))
         self.assertEqual((caps('cover.curtains')['inline'], caps('cover.curtains')['controls']), (True, ['buttons', 'position']))
         self.assertEqual((caps('cover.garage')['inline'], caps('cover.garage')['controls']), (False, ['buttons']))
         self.assertEqual((caps('cover.position_only')['inline'], caps('cover.position_only')['controls']), (True, ['position']))
-        self.assertEqual(caps('media_player.sonos')['controls'], ['volume', 'playback'])
-        self.assertEqual(caps('climate.old_thermostat')['controls'], ['setpoint', 'mode'])
+        # Volume over the playback keys came with the taller card (catalogue/media_player.yaml volume_playback, firmware 0.56.0).
+        self.assertEqual(caps('media_player.sonos')['controls'], ['volume', 'playback', 'volume_playback'])
+        self.assertEqual(caps('climate.old_thermostat')['controls'], ['setpoint', 'mode', 'setpoint_mode'])
         self.assertEqual((caps('fan.ceiling')['inline'], caps('fan.ceiling')['controls']), (False, ['toggle']))
         self.assertEqual(caps('scene.evening')['controls'], ['run'])
 
@@ -230,7 +257,7 @@ class AskingHomeAssistant(unittest.IsolatedAsyncioTestCase):
     async def test_saving_and_tile_events_refuse_only_new_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'screens.json'
-            m = Manager(fake_ha(), path)
+            m = Manager(with_screen_grid(fake_ha()), path)
             tiles = [{'entity': 'cover.curtains', 'name': '', 'slot': 0, 'options': {'tap': 'toggle'}},
                      {'entity': 'media_player.sonos', 'name': '', 'slot': 1}]
             data = {'title': 'Living room', 'tiles': tiles}
@@ -240,7 +267,9 @@ class AskingHomeAssistant(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "can't turn Bathroom on and off"):
                 await m.check_supported('text.d1_tiles', refused)
             # A layout saved before 0.2.67 with On / off on that speaker keeps saving when something else changes.
-            m.layouts['text.d1_tiles']['tiles'][1]['options'] = {'tap': 'toggle'}
+            historic = m.layouts['text.d1_tiles']
+            historic['tiles'][1]['options'] = {'tap': 'toggle'}
+            seed_layout(m, 'text.d1_tiles', historic)
             await m.check_supported('text.d1_tiles', {'title': 'Renamed', 'tiles': [tiles[0], {**tiles[1], 'options': {'tap': 'toggle'}}]})
             # Claude in Home Assistant gets the same answer.
             m.ha.tile_events = asyncio.Queue()
@@ -256,13 +285,13 @@ class AskingHomeAssistant(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(answers[0]['ok'])
             self.assertIn('small slider', answers[0]['error'])
             self.assertTrue(answers[1]['ok'], answers[1])
-            saved = json.loads(path.read_text())['screens']['text.d1_tiles']
+            saved = m.layouts['text.d1_tiles']
             self.assertEqual({t['entity']: t.get('options', {}).get('tap') for t in saved['tiles']},
                              {'cover.curtains': 'toggle', 'media_player.sonos': 'toggle', 'cover.garage': 'toggle'})
 
     async def test_the_editor_asks_for_several_entities_at_once(self):
         with tempfile.TemporaryDirectory() as tmp:
-            m = Manager(fake_ha(), Path(tmp) / 'screens.json')
+            m = Manager(with_screen_grid(fake_ha()), Path(tmp) / 'screens.json')
             async with TestClient(TestServer(create_app(m, True))) as client:
                 answer = await (await client.get('/api/capabilities?entity=cover.curtains&entity=media_player.sonos&entity=light.unknown')).json()
         found = answer['capabilities']

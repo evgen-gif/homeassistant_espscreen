@@ -7,7 +7,13 @@
 #include <string>
 #include <vector>
 #include "runtime_model.h"
+#include "optimistic.h"
+#ifdef EFFECTS_PAGE_TEST
+#define DETAIL_BAR_TEST
+#endif
+#include "detail_bar.h"
 #include "screen_text.h"
+#include "tile_catalogue.h"
 
 // A light's effects page (firmware 0.2.70+, app 0.2.83+): the modes of a lamp such as a WLED, reached from the
 // sparkles key at the top right of the light's colour card. One card of rows, each the name of something the lamp
@@ -24,17 +30,25 @@ using runtime_tiles::NumberRow;
 using runtime_tiles::OptionRow;
 using runtime_tiles::Tile;
 
-// LightEntityFeature.EFFECT: the light offers an effect list.
-constexpr uint32_t EFFECT_FEATURE = 4;
 // Names a picker holds at most; a WLED lists about 220 effects.
 constexpr size_t MAX_NAMES = 400;
-// A chosen name stays on its row while Home Assistant still reports the old one, this long at most.
-constexpr uint32_t SENT_HOLD_MS = 4000;
+// How many of those names this screen can actually hold. A WLED light brings hundreds of effects and every one
+// of them is a string in a list: on a board with little memory inside the chip the list itself was more than
+// there was, and an allocation that fails aborts the firmware -- what a user sees is the screen restarting the
+// moment the picker opens (Waveshare 800x480, 2026-09-20). The list is cut to what fits instead: the last
+// effects of a very long list go, the screen stays. `left` is the free memory, 0 when nothing can say (the
+// host and the tests), and then the ceiling holds.
+constexpr size_t NAME_COST = sizeof(std::string) + 24;   // its place in the list and a name of average length
+constexpr size_t NAME_RESERVE = 12 * 1024;               // what the rest of the firmware keeps for itself
+inline size_t names_room(size_t left) {
+  if (left == 0) return MAX_NAMES;
+  return left > NAME_RESERVE ? std::min(MAX_NAMES, (left - NAME_RESERVE) / NAME_COST) : 0;
+}
 
 inline int clamp(int value, int low, int high) { return std::max(low, std::min(high, value)); }
-// Whether a light has an effects page: it offers effects, or its device has rows to show.
+// Whether a light has an effects page: it offers effects (LightEntityFeature.EFFECT), or its device has rows to show.
 inline bool available(const Tile &t) {
-  return t.domain() == "light" && ((t.supported & EFFECT_FEATURE) != 0 || !t.extra().option_rows.empty() || !t.extra().number_rows.empty());
+  return t.domain() == "light" && ((t.supported & tile_catalogue::light::EFFECT) != 0 || !t.extra().option_rows.empty() || !t.extra().number_rows.empty());
 }
 // A number's place on its slider, 0-100 % of its range.
 inline int percent_of(float value, float low, float high) {
@@ -72,33 +86,118 @@ inline std::string row_text(const std::string &current) {
   return current.empty() || current == "unknown" || current == "unavailable" || current == "None" ? "—" : current;
 }
 
-// Sizes of both boards, from the display's width like light_controls.
+// The page's sizes in the look's pixels (ui::px); the compact look takes the small set.
 struct Metrics {
-  int width = 480, height = 480, pad = 20, bar_y = 16, bar = 60, title_y = 35, rows_y = 100, row_h = 56, inset = 18,
-      icon = 26, gap = 12, number_h = 92, track_h = 28, number_inset = 16, roller_rows = 5, roller_row_h = 56, roller_pad = 10,
-      radius = 18, knob = 4;
+  int width = 480, height = 480, pad = ui::px(20), bar_y = ui::px(16), bar = ui::px(60), title_y = ui::px(35), rows_y = ui::px(100), row_h = ui::px(56), inset = ui::px(18),
+      icon = ui::px(26), gap = ui::px(12), number_h = ui::px(92), track_h = ui::px(28), number_inset = ui::px(16), roller_rows = 5, roller_row_h = ui::px(56), roller_pad = ui::px(10),
+      radius = ui::px(18), knob = ui::px(4);
 };
 inline Metrics metrics(int width, int height) {
   Metrics m;
   m.width = width; m.height = height;
-  if (width < 480) {
-    m.pad = 12; m.bar_y = 8; m.bar = 40; m.title_y = 21; m.rows_y = 52; m.row_h = 34; m.inset = 10; m.icon = 18; m.gap = 6;
-    m.number_h = 44; m.track_h = 14; m.number_inset = 9; m.roller_row_h = 30; m.roller_pad = 5; m.radius = 10; m.knob = 3;
+  if (!ui::large()) {
+    m.pad = ui::px(12); m.bar_y = ui::px(8); m.bar = ui::px(40); m.title_y = ui::px(21); m.rows_y = ui::px(52); m.row_h = ui::px(34); m.inset = ui::px(10); m.icon = ui::px(18); m.gap = ui::px(6);
+    m.number_h = ui::px(44); m.track_h = ui::px(14); m.number_inset = ui::px(9); m.roller_row_h = ui::px(30); m.roller_pad = ui::px(5); m.radius = ui::px(10); m.knob = ui::px(3);
   }
+  // The top bar is every page's (detail_bar): what stands under it starts from its size.
+  const auto bar = detail_bar::metrics();
+  m.bar = bar.key; m.bar_y = bar.y;
   return m;
+}
+
+// Where everything under the top bar stands. The rows and the slider cards have to fit between the bar and the
+// bottom edge, and until now they were simply stacked: on a wide screen with a short glass (800x480 draws the
+// standard look 28 % larger while its height stays 480) a light with three selects pushed its speed and
+// intensity sliders off the screen. Two ways out, in this order:
+//
+// 1. a screen with width to spare puts the sliders beside the rows instead of under them, as the cover card
+//    does on wide glass: the height the stack needed becomes width, which this board has;
+// 2. what still does not fit is taken from the stack, the rows first (never under a finger, ui::touch_min)
+//    and then the slider cards (never under their track and their line of text).
+//
+// `numbers` is how many slider cards there are (at most two), `text_h` the line height of the row font.
+struct Placed {
+  int rows_x = 0, rows_y = 0, rows_w = 0, rows_h = 0, row_h = 0;
+  int number_x[2] = {0, 0}, number_y[2] = {0, 0}, number_w = 0, number_h = 0;
+  bool beside = false;   // the sliders stand next to the rows
+  bool scrolls = false;  // more rows than the glass holds; the card scrolls
+};
+// The least a slider card can be: its line of text at the top, its track at the bottom, the insets of both.
+inline int least_number_h(const Metrics &m, int text_h) {
+  return m.number_inset * 3 / 4 + text_h + m.number_inset + m.track_h + 2;
+}
+inline Placed place(const Metrics &m, int rows, int numbers, int text_h) {
+  Placed p;
+  numbers = std::max(0, std::min(2, numbers));
+  rows = std::max(0, rows);
+  const int full = m.width - 2 * m.pad, room = m.height - m.rows_y - m.pad;
+  p.rows_x = m.pad; p.rows_y = m.rows_y; p.rows_w = full; p.row_h = m.row_h; p.number_h = m.number_h;
+  p.number_w = numbers == 1 ? full : (full - m.gap) / 2;
+  const int stacked = rows * p.row_h + (rows && numbers ? m.gap : 0) + (numbers ? p.number_h : 0);
+  // Wide enough to stand in two: three units of width to two of height, the shape that made the cover card
+  // split as well. A square or a portrait screen keeps the sliders under the rows.
+  if (numbers > 0 && stacked > room && m.width * 2 >= m.height * 3) {
+    p.beside = true;
+    p.number_w = (full - m.gap) / 2;
+    p.rows_w = full - m.gap - p.number_w;
+  }
+  // What each column asks for, and what it may give back.
+  auto column_heights = [&](int &left, int &right) {
+    left = rows * p.row_h;
+    right = numbers * p.number_h + (numbers > 1 ? m.gap : 0);
+    if (!p.beside) { left = left + (rows && numbers ? m.gap : 0) + (numbers ? p.number_h : 0); right = 0; }
+  };
+  int left = 0, right = 0;
+  column_heights(left, right);
+  int over = std::max(left, right) - room;
+  if (over > 0) {
+    const int least_row = std::min(p.row_h, ui::touch_min()), least_number = std::min(p.number_h, least_number_h(m, text_h));
+    ui::shrink({{&p.row_h, least_row, std::max(1, rows)},
+                {&p.number_h, least_number, p.beside ? std::max(1, numbers) : 1}}, over);
+    column_heights(left, right);
+  }
+  // Still too many rows for the glass: the card takes the room there is and scrolls.
+  p.rows_h = rows * p.row_h;
+  const int rows_room = p.beside || !numbers ? room : room - m.gap - p.number_h;
+  if (p.rows_h > rows_room) { p.rows_h = std::max(p.row_h, rows_room); p.scrolls = true; }
+  for (int i = 0; i < numbers; ++i) {
+    if (p.beside) {
+      p.number_x[i] = m.pad + p.rows_w + m.gap;
+      p.number_y[i] = m.rows_y + i * (p.number_h + m.gap);
+    } else {
+      p.number_x[i] = m.pad + i * (p.number_w + m.gap);
+      p.number_y[i] = m.rows_y + p.rows_h + (rows ? m.gap : 0);
+    }
+  }
+  // What is left over goes half above and half below, the way every card centres what it draws
+  // (overlay_card::centre): a page whose block fills the glass does not move, and neither does one that scrolls.
+  int bottom = p.rows_y + (rows ? p.rows_h : 0);
+  for (int i = 0; i < numbers; ++i) bottom = std::max(bottom, p.number_y[i] + p.number_h);
+  const int spare = m.height - m.pad - bottom;
+  if (!p.scrolls && spare > ui::touch_min()) {
+    const int shift = spare / 2;
+    p.rows_y += shift;
+    for (int i = 0; i < numbers; ++i) p.number_y[i] += shift;
+  }
+  return p;
 }
 }  // namespace effects_page
 
 #ifndef EFFECTS_PAGE_TEST
 #include "esphome/core/log.h"
 #include "lvgl.h"
+#include "overlay_card.h"
 #include "theme.h"
 #include "tile_icon.h"
 namespace effects_page {
 // ---- what the board profile wires up at boot ----
 inline const lv_font_t *title_font = nullptr, *row_font = nullptr, *roller_font = nullptr, *icon_font = nullptr;
-inline std::function<const Tile *(const std::string &)> tile_of;                                            // a tile by entity
+inline std::function<const Tile *(const std::string &)> tile_of;                                            // the open card's tile, else the first of that entity
 inline std::function<void(const std::string &, const std::string &, const std::string &, const std::string &)> send;  // service, entity, key, value
+// A row's change as a wish (docs/OPTIMISTIC.md): the light, the field, the row's entity (none for the light's effect),
+// the value it shows and the action (runtime_tiles::wish_part). The rows show what the light's tile holds, wish and all.
+inline std::function<void(const std::string &, optimistic::Field, const std::string &, const std::string &, const std::string &,
+                          const std::string &, const std::string &, bool)> wish;
 inline std::function<void(const std::string &, unsigned)> ask;                                               // options_request
 inline std::function<int()> drift;                                                                           // finger travel this touch
 inline int tap_limit = 0;
@@ -107,7 +206,7 @@ inline uint32_t (*now)() = nullptr;
 // ---- state while open ----
 inline lv_obj_t *root = nullptr, *picker = nullptr;
 inline std::string entity;   // the light
-struct RowDrawn { lv_obj_t *card = nullptr, *value = nullptr; std::string entity, sent; uint32_t sent_at = 0; bool light = false; std::string name; };
+struct RowDrawn { lv_obj_t *card = nullptr, *value = nullptr; std::string entity; bool light = false; std::string name; };
 struct NumberDrawn { lv_obj_t *slider = nullptr, *value = nullptr; std::string entity; float low = 0, high = 100, step = 1; bool dirty = false; };
 inline std::vector<RowDrawn> rows;
 inline std::vector<NumberDrawn> numbers;
@@ -120,8 +219,7 @@ inline int picker_row = -1;
 inline uint32_t clock() { return now ? now() : lv_tick_get(); }
 // The page's sizes from the screen (a page just made has no width of its own until LVGL lays it out).
 inline Metrics screen_metrics() {
-  auto *display = lv_display_get_default();
-  return metrics(lv_display_get_horizontal_resolution(display), lv_display_get_vertical_resolution(display));
+  return metrics(overlay_card::content_width(), overlay_card::screen_height());
 }
 inline bool visible() { return root != nullptr; }
 inline bool steady() { return !drift || tap_limit <= 0 || drift() <= tap_limit; }
@@ -168,7 +266,7 @@ inline lv_obj_t *round_key(lv_obj_t *parent, int x, int y, int size, const char 
   auto *key = plain(parent, x, y, size, size);
   lv_obj_add_flag(key, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_bg_opa(key, LV_OPA_COVER, 0);
-  lv_obj_set_style_bg_color(key, theme::color(theme::KEY), 0);
+  theme::ground(key, theme::KEY);
   lv_obj_set_style_bg_color(key, theme::color(theme::KEY_PRESSED), LV_STATE_PRESSED);
   lv_obj_set_style_radius(key, LV_RADIUS_CIRCLE, 0);
   auto *label = text(key, glyph, icon_font ? icon_font : row_font, theme::INK);
@@ -177,22 +275,16 @@ inline lv_obj_t *round_key(lv_obj_t *parent, int x, int y, int size, const char 
   lv_obj_add_event_cb(key, handler, LV_EVENT_SHORT_CLICKED, nullptr);
   return key;
 }
-// The same top bar as every card: a round back key and the name in the middle, and on the picker the check key at
-// the top right, where the colour card has its sparkles key.
-inline lv_obj_t *top_bar(lv_obj_t *parent, const Metrics &m, const std::string &title, lv_event_cb_t back,
-                         const char *right_glyph = nullptr, lv_event_cb_t right = nullptr) {
-  auto *key = round_key(parent, m.pad, m.bar_y, m.bar, "\U000F004D", back);
-  if (right_glyph && right) round_key(parent, m.width - m.pad - m.bar, m.bar_y, m.bar, right_glyph, right);
-  const lv_font_t *heading = title_font ? title_font : row_font;
-  auto *label = text(parent, title, heading, theme::INK, LV_TEXT_ALIGN_CENTER);
-  lv_obj_set_width(label, m.width - 2 * (m.pad + m.bar + 8));
-  lv_obj_set_pos(label, m.pad + m.bar + 8, m.bar_y + (m.bar - lv_font_get_line_height(heading)) / 2);
-  return key;
-}
 inline lv_obj_t *page_root() {
   auto *obj = lv_obj_create(lv_screen_active());
   lv_obj_remove_style_all(obj);
   lv_obj_set_size(obj, lv_pct(100), lv_pct(100));
+  // The page covers the glass, but its rows and sliders are worked with a finger, so they keep a hand's width
+  // and stand in the middle: the padding makes the page's own room that card (overlay_card::content_width).
+  // On a CYD and a Guition the glass is narrower than a hand already, so the padding is nought there.
+  const int side = (overlay_card::screen_width() - overlay_card::content_width()) / 2;
+  lv_obj_set_style_pad_left(obj, side, 0);
+  lv_obj_set_style_pad_right(obj, side, 0);
   lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);  // nothing leaks through to what lies under it
   lv_obj_set_style_bg_color(obj, theme::color(theme::PAGE_SOFT), 0);
@@ -216,10 +308,15 @@ inline void choose(const std::string &name) {
     if (row.light) current = t->extra().effect;
     else for (auto &r : t->extra().option_rows) if (r.entity == row.entity) current = r.current;
   }
-  if (name == row.sent || (row.sent.empty() && name == current)) return;
-  row.sent = name; row.sent_at = clock();
+  if (name == current) return;
   if (row.value) lv_label_set_text(row.value, name.c_str());
   ESP_LOGI("effects", "%s: %s", row.entity.c_str(), name.c_str());
+  // A wish shows it at once and squares it with Home Assistant; the bare action where the runtime takes none.
+  if (wish) {
+    if (row.light) wish(entity, optimistic::Field::EFFECT, "", name, "light.turn_on", "effect", name, false);
+    else wish(entity, optimistic::Field::ROW_OPTION, row.entity, name, "select.select_option", "option", name, false);
+    return;
+  }
   if (!send) return;
   if (row.light) send("light.turn_on", row.entity, "effect", name);
   else send("select.select_option", row.entity, "option", name);
@@ -258,7 +355,7 @@ inline void show_roller() {
   lv_obj_set_width(roller, m.width - 2 * m.pad - 2 * m.inset);
   lv_obj_center(roller);
   const auto &row = rows[picker_row];
-  std::string current = !row.sent.empty() ? row.sent : row.light ? (tile() ? tile()->extra().effect : std::string()) : [&]() {
+  std::string current = row.light ? (tile() ? tile()->extra().effect : std::string()) : [&]() {
     if (auto *t = tile()) for (auto &r : t->extra().option_rows) if (r.entity == row.entity) return r.current;
     return std::string();
   }();
@@ -269,10 +366,13 @@ inline void show_roller() {
 inline void received(const std::string &for_entity, unsigned page, unsigned pages, std::vector<std::string> &&names) {
   if (!picker || for_entity != options.entity || options.complete) return;
   if (page != options.next) return;  // an answer to an older question, or one that arrived twice
-  for (auto &name : names) { if (options.names.size() >= MAX_NAMES) break; options.names.push_back(std::move(name)); }
+  const size_t room = names_room(runtime_tiles::heap_room ? runtime_tiles::heap_room() : 0);
+  if (options.names.capacity() < std::min(room, options.names.size() + names.size()))
+    options.names.reserve(std::min(room, options.names.size() + names.size()));
+  for (auto &name : names) { if (options.names.size() >= room) break; options.names.push_back(std::move(name)); }
   options.next = page + 1;
   options.pages = std::max(1u, pages);
-  if (options.next < options.pages && options.names.size() < MAX_NAMES) { options.asked_at = clock(); if (ask) ask(options.entity, options.next); return; }
+  if (options.next < options.pages && options.names.size() < room) { options.asked_at = clock(); if (ask) ask(options.entity, options.next); return; }
   options.complete = true;
   if (options.names.empty()) { if (roller_note) lv_label_set_text(roller_note, screen_text::tr(screen_text::txt::effects_nothing)); return; }
   show_roller();
@@ -285,9 +385,14 @@ inline void open_picker(int index) {
   const auto &row = rows[index];
   const Metrics m = screen_metrics();
   picker = page_root();
-  top_bar(picker, m, row.name, picker_back, "\U000F012C", confirm_event);
+  // The same top bar as every page (detail_bar), with the check key at the top right, where the colour card has its
+  // sparkles key.
+  detail_bar::make(picker, row.name, {detail_bar::BACK, picker_back}, {"\U000F012C", confirm_event});
   const int w = m.width - 2 * m.pad, h = m.roller_rows * m.roller_row_h + 2 * m.roller_pad;
-  auto *holder = card(picker, m.pad, m.rows_y, w, h, m.radius);
+  // The picker stands where the page's own block stands: what is left over goes half above and half below,
+  // and only when more than a finger is left (place(), overlay_card::centre).
+  const int spare = m.height - m.pad - m.rows_y - h;
+  auto *holder = card(picker, m.pad, spare > ui::touch_min() ? m.rows_y + spare / 2 : m.rows_y, w, h, m.radius);
   roller_note = text(holder, screen_text::tr(screen_text::txt::effects_loading), row_font, theme::MUTED, LV_TEXT_ALIGN_CENTER);
   lv_obj_set_width(roller_note, w - 2 * m.inset);
   lv_obj_center(roller_note);
@@ -317,7 +422,8 @@ inline void slider_event(lv_event_t *e) {
     n.dirty = false;
     const float value = value_at(lv_slider_get_value(n.slider), n.low, n.high, n.step);
     ESP_LOGI("effects", "%s: %s", n.entity.c_str(), number_text(value).c_str());
-    if (send) send("number.set_value", n.entity, "value", number_text(value));
+    if (wish) wish(entity, optimistic::Field::ROW_NUMBER, n.entity, number_text(value), "number.set_value", "value", number_text(value), false);
+    else if (send) send("number.set_value", n.entity, "value", number_text(value));
   }
 }
 inline void back_event(lv_event_t *) { if (steady()) { close_picker(); if (root) { lv_obj_delete(root); root = nullptr; } rows.clear(); numbers.clear(); } }
@@ -327,59 +433,66 @@ inline void draw() {
   rows.clear(); numbers.clear();
   const Tile *t = tile();
   const Metrics m = screen_metrics();
-  top_bar(root, m, t ? (t->name.empty() ? t->entity : t->name) : entity, back_event);
+  detail_bar::make(root, t ? (t->name.empty() ? t->entity : t->name) : entity, {detail_bar::BACK, back_event});
   const int w = m.width - 2 * m.pad;
   // The rows: the light's effect first, then the selects of its device.
   struct Spec { std::string entity, name, current, fallback; uint32_t icon; bool light; };
   std::vector<Spec> specs;
-  if (t && (t->supported & EFFECT_FEATURE)) specs.push_back({t->entity, screen_text::tr(screen_text::txt::effects_effect), t->extra().effect, "\U000F0674", 0, true});
+  if (t && (t->supported & tile_catalogue::light::EFFECT)) specs.push_back({t->entity, screen_text::tr(screen_text::txt::effects_effect), t->extra().effect, "\U000F0674", 0, true});
   if (t) for (auto &r : t->extra().option_rows) specs.push_back({r.entity, r.name, r.current, "\U000F0411", r.icon, false});
-  int y = m.rows_y;
+  const int row_text_h = lv_font_get_line_height(row_font);
+  const size_t number_count = t ? std::min<size_t>(2, t->extra().number_rows.size()) : 0;
+  const Placed at = place(m, static_cast<int>(specs.size()), static_cast<int>(number_count), row_text_h);
+  const int row_h = at.row_h, w_rows = at.rows_w;
   if (!specs.empty()) {
-    auto *holder = card(root, m.pad, y, w, static_cast<int>(specs.size()) * m.row_h, m.radius);
+    auto *holder = card(root, at.rows_x, at.rows_y, w_rows, at.rows_h, m.radius);
+    // More rows than the glass holds: the card keeps LVGL's scrolling instead of drawing past the bottom edge.
+    if (at.scrolls) {
+      lv_obj_add_flag(holder, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_set_scroll_dir(holder, LV_DIR_VER);
+      lv_obj_set_scrollbar_mode(holder, LV_SCROLLBAR_MODE_AUTO);
+    }
     for (size_t i = 0; i < specs.size(); ++i) {
       auto &spec = specs[i];
-      auto *row = plain(holder, 0, static_cast<int>(i) * m.row_h, w, m.row_h);
+      auto *row = plain(holder, 0, static_cast<int>(i) * row_h, w_rows, row_h);
       lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
       lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_STATE_PRESSED);
       lv_obj_set_style_bg_color(row, theme::color(theme::CARD_PRESSED), LV_STATE_PRESSED);
       lv_obj_set_style_radius(row, m.radius, 0);
       lv_obj_add_event_cb(row, row_event, LV_EVENT_SHORT_CLICKED, reinterpret_cast<void *>(static_cast<intptr_t>(i)));
-      const int icon_h = icon_font ? lv_font_get_line_height(icon_font) : 0, text_h = lv_font_get_line_height(row_font);
+      const int icon_h = icon_font ? lv_font_get_line_height(icon_font) : 0, text_h = row_text_h;
       int x = m.inset;
       if (icon_font) {
         auto *icon = text(row, glyph(spec.icon, spec.fallback.c_str()), icon_font, theme::MUTED);
         lv_obj_set_width(icon, LV_SIZE_CONTENT);
-        lv_obj_set_pos(icon, m.inset - 2, (m.row_h - icon_h) / 2);
+        lv_obj_set_pos(icon, m.inset - 2, (row_h - icon_h) / 2);
         x += m.icon + 6;
       }
       auto *name = text(row, spec.name, row_font, theme::INK);
-      lv_obj_set_pos(name, x, (m.row_h - text_h) / 2);
+      lv_obj_set_pos(name, x, (row_h - text_h) / 2);
       const int chevron_w = icon_font ? m.icon : 0;
-      lv_obj_set_width(name, std::max(20, w / 2 - x));
+      lv_obj_set_width(name, std::max(20, w_rows / 2 - x));
       if (icon_font) {
         auto *chevron = text(row, "\U000F0142", icon_font, theme::CHEVRON);
         lv_obj_set_width(chevron, LV_SIZE_CONTENT);
-        lv_obj_set_pos(chevron, w - m.inset - chevron_w + 2, (m.row_h - icon_h) / 2);
+        lv_obj_set_pos(chevron, w_rows - m.inset - chevron_w + 2, (row_h - icon_h) / 2);
       }
       auto *value = text(row, row_text(spec.current), row_font, theme::MUTED, LV_TEXT_ALIGN_RIGHT);
-      const int value_x = x + w / 2 - x + 4;
-      lv_obj_set_pos(value, value_x, (m.row_h - text_h) / 2);
-      lv_obj_set_width(value, std::max(20, w - m.inset - chevron_w - 4 - value_x));
+      const int value_x = w_rows / 2 + 4;
+      lv_obj_set_pos(value, value_x, (row_h - text_h) / 2);
+      lv_obj_set_width(value, std::max(20, w_rows - m.inset - chevron_w - 4 - value_x));
       RowDrawn drawn; drawn.card = row; drawn.value = value; drawn.entity = spec.entity; drawn.light = spec.light; drawn.name = spec.name;
       rows.push_back(std::move(drawn));
     }
-    y += static_cast<int>(specs.size()) * m.row_h + m.gap;
   }
-  // The numbers: half-width slider cards side by side, like the brightness slider of the colour card.
-  if (t && !t->extra().number_rows.empty()) {
-    const size_t count = std::min<size_t>(2, t->extra().number_rows.size());
-    const int card_w = count == 1 ? w : (w - m.gap) / 2;
+  // The numbers: slider cards side by side under the rows, or in a column beside them on wide glass (place()).
+  if (number_count) {
+    const size_t count = number_count;
+    const int card_w = at.number_w;
     for (size_t i = 0; i < count; ++i) {
       const auto &n = t->extra().number_rows[i];
-      const int x = m.pad + static_cast<int>(i) * (card_w + m.gap);
-      auto *holder = card(root, x, y, card_w, m.number_h, m.radius);
-      const int text_h = lv_font_get_line_height(row_font), text_y = m.number_inset * 3 / 4;
+      auto *holder = card(root, at.number_x[i], at.number_y[i], card_w, at.number_h, m.radius);
+      const int text_h = row_text_h, text_y = m.number_inset * 3 / 4;
       int tx = m.number_inset;
       if (icon_font) {
         auto *icon = text(holder, glyph(n.icon, "\U000F00DF"), icon_font, theme::MUTED);
@@ -396,12 +509,12 @@ inline void draw() {
       lv_obj_set_pos(value, card_w - m.number_inset - 50, text_y);
       // Corners, handle and shortest fill as the colour card's brightness slider: the fill keeps the track's radius
       // (a smaller one makes LVGL draw it into a buffer of its own on every redraw).
-      const int track_x = m.number_inset, track_w = card_w - 2 * m.number_inset, track_h = m.track_h, track_y = m.number_h - m.number_inset - track_h + 2;
+      const int track_x = m.number_inset, track_w = card_w - 2 * m.number_inset, track_h = m.track_h, track_y = at.number_h - m.number_inset - track_h + 2;
       auto *slider = lv_slider_create(holder);
       lv_obj_remove_style_all(slider);
       lv_obj_remove_flag(slider, LV_OBJ_FLAG_SCROLLABLE);
       lv_obj_set_pos(slider, track_x, track_y); lv_obj_set_size(slider, track_w, track_h);
-      lv_obj_set_ext_click_area(slider, m.width >= 480 ? 12 : 8);
+      lv_obj_set_ext_click_area(slider, ui::px(ui::large() ? 12 : 8));
       const int corner = track_h * 12 / 42;
       lv_obj_set_style_radius(slider, corner, LV_PART_MAIN);
       lv_obj_set_style_radius(slider, corner, LV_PART_INDICATOR);
@@ -429,14 +542,12 @@ inline void draw() {
 // moment, a slider under a finger is left alone.
 inline void updated(const Tile &t) {
   if (!root || t.entity != entity) return;
-  const uint32_t moment = clock();
+  // The rows show what the tile holds, a wish just made included (docs/OPTIMISTIC.md).
   for (auto &row : rows) {
     std::string current;
     if (row.light) current = t.extra().effect;
     else for (auto &r : t.extra().option_rows) if (r.entity == row.entity) current = r.current;
-    if (!row.sent.empty() && current != row.sent && moment - row.sent_at < SENT_HOLD_MS) continue;
-    if (!row.sent.empty() && (current == row.sent || moment - row.sent_at >= SENT_HOLD_MS)) row.sent.clear();
-    if (row.value) lv_label_set_text(row.value, row_text(current).c_str());
+    if (row.value && row_text(current) != lv_label_get_text(row.value)) lv_label_set_text(row.value, row_text(current).c_str());
   }
   for (auto &n : numbers) {
     if (!n.slider || lv_obj_has_state(n.slider, LV_STATE_PRESSED) || n.dirty) continue;

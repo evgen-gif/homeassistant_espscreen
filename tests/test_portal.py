@@ -1,3 +1,5 @@
+from manager_fixtures import edit_layout
+from manager_fixtures import with_screen_grid
 import asyncio
 import base64
 import importlib.util
@@ -20,7 +22,7 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(ValueError): packets({'huge':'x'*4096})
 
     def test_layout_rejects_duplicates_unsupported_and_overflow(self):
-        for tiles in [[{'entity':'lock.front'}],[{'entity':'light.a'}]*2,[{'entity':f'light.a{i}'} for i in range(49)],[{'entity':'light.a;restart'}]]:
+        for tiles in [[{'entity':'zone.home'}],[{'entity':'screen.nightstand'}]*2,[{'entity':f'light.a{i}'} for i in range(49)],[{'entity':'light.a;restart'}]]:
             with self.assertRaises(ValueError): validate_layout({'title':'Home','tiles':tiles})
         self.assertEqual(validate_layout({'title':'Home','tiles':[]})['tiles'],[])
 
@@ -54,6 +56,20 @@ class ProtocolTests(unittest.TestCase):
         screens,_=discover(registry,{'text.screen':{'state':'Synced'}},[],[])
         self.assertEqual([s['id'] for s in screens],['text.screen'])
 
+    def test_discovery_says_since_when_an_entity_is_unavailable(self):
+        registry=[{'entity_id':'sensor.gone_quiet'},{'entity_id':'sensor.fine'},{'entity_id':'sensor.never_seen'}]
+        states={'sensor.gone_quiet':{'state':'unavailable','last_changed':'2026-10-10T08:12:00+00:00'},
+                'sensor.fine':{'state':'21','last_changed':'2026-10-10T08:12:00+00:00'},
+                'light.yaml_only':{'state':'unavailable','last_changed':'2026-10-10T09:00:00Z'}}
+        _,entities=discover(registry,states,[],[])
+        found={e['id']:e for e in entities}
+        self.assertEqual(found['sensor.gone_quiet']['unavailable_since'],1791619920)
+        self.assertNotIn('unavailable_since',found['sensor.fine'])
+        # A registered entity without a state says nothing of since when: the editor can't tell how long that has been.
+        self.assertEqual(found['sensor.never_seen']['state'],'unavailable')
+        self.assertNotIn('unavailable_since',found['sensor.never_seen'])
+        self.assertEqual(found['light.yaml_only']['unavailable_since'],1791622800)
+
     def test_unique_credentials_and_remote_profiles(self):
         data={'board':'cyd','name':'living-room','friendly_name':'Living room'}
         first,second=installation_yaml(data),installation_yaml(data)
@@ -65,7 +81,9 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(len(base64.b64decode(re.search(r'key: "([^"]+)"',first)[1])),32)
         # An OTA password until the packages' min_version reaches ESPHome 2026.9: an older Device Builder refuses
         # `ota: encryption:` (app 0.2.89).
-        self.assertRegex(first, r'ota:\n  - platform: esphome\n    password: "[^"]{20,}"\nwifi:')
+        # And on a board with 4 MB of flash the line that lets its partition table be replaced (app 0.4.56).
+        self.assertRegex(first, r'ota:\n  - platform: esphome\n    password: "[^"]{20,}"\n    allow_partition_access: true\nwifi:')
+        self.assertRegex(installation_yaml({**data, 'board': 'guition'}), r'ota:\n  - platform: esphome\n    password: "[^"]{20,}"\nwifi:')
         self.assertNotIn('encryption: {}', first)
         for name in ['../bad','Bad Name','a\napi:']:
             with self.assertRaises(ValueError): installation_yaml({**data,'name':name})
@@ -86,7 +104,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             changed=asyncio.Event()
             def __init__(self): self.messages=[]
             async def send(self,inbox,message,action=None): self.messages.append((inbox,message))
-        return Manager(HA(),path)
+        return Manager(with_screen_grid(HA()),path)
 
     async def test_update_restart_preserves_layout(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -95,7 +113,8 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             m.save('text.screen',layout)
             fresh=self.setup_manager(path)
             # Stored layouts always carry a grid position; a save without one packs in order.
-            self.assertEqual(fresh.layouts['text.screen'],{**layout,'tiles':[{**layout['tiles'][0],'slot':0}]})
+            self.assertEqual(fresh.layouts['text.screen']['tiles'],[{**layout['tiles'][0],'slot':0}])
+            self.assertEqual(fresh.store.get('text.screen'), m.store.get('text.screen'))
             layout=fresh.layouts['text.screen']
             await fresh.sync_one('text.screen',layout)
             self.assertEqual(len(fresh.ha.messages),2)
@@ -116,7 +135,8 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             path.write_text(json.dumps({'version':1,'screens':{'text.screen':legacy}}))
             m=self.setup_manager(path)
             stored={**legacy,'tiles':[{**legacy['tiles'][0],'slot':0}]}
-            self.assertEqual(m.layouts['text.screen'],stored)
+            self.assertEqual(m.layouts['text.screen']['tiles'],stored['tiles'])
+            self.assertEqual(m.layouts['text.screen']['title'],stored['title'])
             settings=validate_settings({'brightness':55,'standby_seconds':1200})
             m.save('text.screen',{**legacy,'settings':settings})
             fresh=self.setup_manager(path)
@@ -145,7 +165,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             original=m.ha.send
             async def interrupt(inbox,message,action=None):
                 await original(inbox,message)
-                m.save(inbox,{'title':'Empty','tiles':[]})
+                edit_layout(m, inbox, {'title':'Empty','tiles':[]})
             m.ha.send=interrupt
             await m.sync_one('text.screen',m.layouts['text.screen'])
             self.assertEqual(len(m.ha.messages),1)
@@ -163,7 +183,8 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
                 response=await client.put('/api/screens/text.other',headers=headers,json={'title':'Test','tiles':[]})
                 self.assertEqual(response.status,400)
                 response=await client.put('/api/screens/text.screen',headers=headers,json={'title':'Test','tiles':[]})
-                self.assertEqual(response.status,200)
+                self.assertEqual(response.status,400)
+                self.assertIn('Reload', (await response.json())['error'])
                 from firmware import Firmware
                 m.firmware=Firmware(Path(temp)/'esphome',Path(temp))
                 profile={'board':'guition','name':'screen-new','friendly_name':'New','wifi_ssid':'net','wifi_password':'pw'}
@@ -183,5 +204,29 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
                 # Until Home Assistant lists the screen, the page shows the profile as "not yet in HA" with its key.
                 pending=(await (await client.get('/api/inventory?light=1')).json())['pending']
                 self.assertEqual([(p['file'],p['friendly'],p['installed'],p['api_key']==result['api_key']) for p in pending],[('screen-new.yaml','New',False,True)])
+                # Once paired, the screen itself carries the key of the YAML it builds from (app 0.2.132), so it can be
+                # copied again when Home Assistant asks for it later (GitHub #33). A screen without a profile carries none.
+                screens=(await (await client.get('/api/inventory?light=1')).json())['screens']
+                self.assertEqual({s['id']:s['api_key'] for s in screens},{'text.screen':None})
+                resolve=m.updates.resolve
+                m.updates.resolve=lambda screen,profiles=None:('screen-new.yaml',None)
+                screens=(await (await client.get('/api/inventory?light=1')).json())['screens']
+                self.assertEqual([s['api_key'] for s in screens],[result['api_key']])
+                m.updates.resolve=resolve
+                # A second screen may not take a name this one already carries (app 0.2.123): Home Assistant names a
+                # device's actions after the ESPHome name and its entity ids after the name the device carries, so it
+                # could not tell the two apart. Nothing is written for a refused name.
+                taken=(await (await client.get('/api/firmware')).json())['taken']
+                self.assertIn('screen-new',taken['nodes']);self.assertIn('new',taken['prefixes'])
+                clash=await client.post('/api/firmware/profiles',headers=headers,json={**profile,'friendly_name':'Another'})
+                self.assertEqual(clash.status,400)
+                self.assertIn('screen-new',(await clash.json())['error'])
+                clash=await client.post('/api/firmware/profiles',headers=headers,json={**profile,'name':'screen-two','friendly_name':'NEW'})
+                self.assertEqual(clash.status,400)
+                self.assertIn('NEW',(await clash.json())['error'])
+                self.assertFalse((Path(temp)/'esphome'/'screen-two.yaml').exists())
+                # A name of its own builds as always.
+                fine=await client.post('/api/firmware/profiles',headers=headers,json={**profile,'name':'screen-two','friendly_name':'Second'})
+                self.assertEqual(fine.status,200)
 
 if __name__=='__main__':unittest.main()
