@@ -1,3 +1,9 @@
+## 0.2.207 (firmware 0.2.193)
+
+The SDS fork: weather pictures stay in their place.
+
+- **Weather pictures.** A picture scaled up now grows from its top-left corner; about its centre it ran up and left over the day's name above it on the home card.
+
 ## 0.2.206 (firmware 0.2.192)
 
 The SDS fork: a finer power page.
